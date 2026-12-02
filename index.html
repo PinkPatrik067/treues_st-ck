@@ -727,11 +727,9 @@ if (S.active) openWorkout();
 aiReady = true;
 $("#loginForm").addEventListener("submit", (e) => { e.preventDefault(); doLogin(false); });
 $("#lNew").addEventListener("click", () => doLogin(true));
-// Kein Zoomen: weder mit zwei Fingern noch per Doppeltipp
+// Kein Zoomen mit zwei Fingern; den Doppeltipp-Zoom schaltet touch-action im CSS ab
 ["gesturestart", "gesturechange", "gestureend"].forEach((n) => document.addEventListener(n, (e) => e.preventDefault(), { passive: false }));
 document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
-let lastTap = 0;
-document.addEventListener("touchend", (e) => { const now = Date.now(); if (now - lastTap < 320 && !e.target.closest("input,textarea,select")) e.preventDefault(); lastTap = now; }, { passive: false });
 boot();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
