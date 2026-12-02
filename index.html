@@ -51,6 +51,10 @@ p{margin:0}
 .btn.wide{width:100%}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--raised);color:var(--muted)}
+.supp{display:flex;align-items:center;gap:10px;min-height:48px;padding:8px 12px;border-radius:14px;background:var(--raised);border:1px solid var(--line);font-weight:600;font-size:15px;text-align:left}
+.supp .box{flex:none;width:24px;height:24px;border-radius:8px;border:1.5px solid var(--muted);display:grid;place-items:center;font-size:15px;font-weight:700;color:var(--accent-ink)}
+.supp[aria-pressed="true"]{border-color:var(--accent)}
+.supp[aria-pressed="true"] .box{background:var(--accent);border-color:var(--accent)}
 .pill.on{color:var(--accent-ink);background:var(--accent)}
 .aitext{white-space:pre-wrap;font-size:15px;line-height:1.5}
 .bubble{background:var(--raised);border-radius:16px;padding:10px 12px;align-self:flex-start;max-width:92%}
@@ -227,6 +231,7 @@ const ROUTINES = [
     R("Seitheben (Kurzhantel)", 3, "9–12", "Je"),
     R("Seitlicher Ausfallschritt", 1, "", "", 0) ] }
 ];
+const SUPPS = ["Kreatin", "Omega 3", "D3", "Magnesium (abends)"];
 const SPORTS = ["Tennis", "Golf", "Laufen", "Radfahren", "Schwimmen", "Fußball", "Wandern", "Sonstiges"];
 
 /* ---------- Speicher (Testversion: nur in diesem Browser) ---------- */
@@ -335,6 +340,8 @@ function dataText(days) {
   const dk = Object.keys(byDay).sort();
   L.push("ESSEN (" + dk.length + " Tage mit Einträgen):");
   dk.forEach((d) => { const ms = byDay[d], sm = (k) => Math.round(ms.reduce((q, m) => q + num(m[k]), 0)); L.push(d + ": " + sm("kcal") + " kcal, " + sm("p") + " g Eiweiß, " + sm("c") + " g KH, " + sm("f") + " g Fett. " + ms.map((m) => m.text).join(" | ")); });
+  const sd = Object.keys(S.supps || {}).filter((d) => d >= iso).sort();
+  L.push("SUPPLEMENTS (geplant täglich: " + SUPPS.join(", ") + "):"); sd.forEach((d) => L.push(d + ": " + S.supps[d].join(", ")));
   return L.join("\n");
 }
 const AI_RULES = "Du bist der Trainings-Assistent in der App Treues Stück. Antworte auf Deutsch, direkt und in einfachen Worten, als reiner Text ohne Markdown-Zeichen und ohne Sternchen. Stütze dich nur auf die Daten unten. Wenn Daten fehlen, zum Beispiel kein Essen eingetragen ist, sag das in einem Satz und rate nicht. Gesundheit geht vor: keine Crash-Diäten, keine Kalorienziele unter dem Bedarf, bei Schmerzen oder Verletzungen an Trainer oder Arzt verweisen.";
@@ -493,10 +500,12 @@ const VIEWS = {
       <div class="grid2"><button class="btn ghost" data-logout>Abmelden</button><button class="btn danger" data-wipe>Alle Einträge löschen</button></div></div>`;
   },
   essen() {
-    const meals = S.meals.filter((m) => m.date === foodDay);
+    const meals = S.meals.filter((m) => m.date === foodDay), took = (S.supps && S.supps[foodDay]) || [];
     const sum = (k) => meals.reduce((a, m) => a + num(m[k]), 0);
     return `<div class="row"><button class="btn ghost" data-day="-1" aria-label="Tag zurück">‹</button><h2>${foodDay === isoDay(new Date()) ? "Heute" : niceDay(foodDay)}</h2><button class="btn ghost" data-day="1" aria-label="Tag vor">›</button></div>
     <div class="stats" style="grid-template-columns:repeat(4,1fr)"><div class="stat"><b>${fmt(sum("kcal"))}</b><span>kcal</span></div><div class="stat"><b>${fmt(sum("p"))}</b><span>g Eiweiß</span></div><div class="stat"><b>${fmt(sum("c"))}</b><span>g Kohlenh.</span></div><div class="stat"><b>${fmt(sum("f"))}</b><span>g Fett</span></div></div>
+    <div class="card"><div class="row"><h3>Supplements</h3><span class="small muted">${SUPPS.filter((n) => took.includes(n)).length} von ${SUPPS.length}</span></div>
+      <div class="grid2">${SUPPS.map((n) => `<button class="supp" data-supp="${n}" aria-pressed="${took.includes(n)}"><span class="box" aria-hidden="true">${took.includes(n) ? "✓" : ""}</span>${n}</button>`).join("")}</div></div>
     <div class="card">${mealOpen ? `<form id="mealForm" style="display:flex;flex-direction:column;gap:10px">
       <label for="mText">Was hast du gegessen?<textarea id="mText" maxlength="200" placeholder="z. B. 2 Rühreier, Vollkornbrot, Banane" required></textarea></label>
       <label for="mPhoto">Foto (freiwillig)<input id="mPhoto" type="file" accept="image/*"></label>
@@ -537,6 +546,7 @@ $("#view").addEventListener("click", (e) => {
   else if ("mealToggle" in d) { mealOpen = !mealOpen; render(); }
   else if (d.day) { const x = new Date(foodDay + "T12:00"); x.setDate(x.getDate() + Number(d.day)); foodDay = isoDay(x); render(); }
   else if (d.range) { kiRange = d.range; render(); }
+  else if (d.supp) { S.supps = S.supps || {}; const list = S.supps[foodDay] || []; S.supps[foodDay] = list.includes(d.supp) ? list.filter((n) => n !== d.supp) : list.concat(d.supp); if (!S.supps[foodDay].length) delete S.supps[foodDay]; save(); const top = $("#view").scrollTop; render(); $("#view").scrollTop = top; }
   else if (d.ai) runAi(d.ai);
   else if ("est" in d) estimateMeal(t);
   else if ("logout" in d) ask("Abmelden? Deine Daten bleiben online gesichert.", doLogout);
