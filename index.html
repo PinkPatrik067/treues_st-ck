@@ -55,6 +55,11 @@ p{margin:0}
 .supp .box{flex:none;width:24px;height:24px;border-radius:8px;border:1.5px solid var(--muted);display:grid;place-items:center;font-size:15px;font-weight:700;color:var(--accent-ink)}
 .supp[aria-pressed="true"]{border-color:var(--accent)}
 .supp[aria-pressed="true"] .box{background:var(--accent);border-color:var(--accent)}
+.prev-row{display:flex;gap:10px;flex-wrap:wrap}
+.prev-row:empty{display:none}
+.prev-item{position:relative}
+.prev-item button{position:absolute;top:-8px;right:-8px;width:26px;height:26px;border-radius:50%;background:var(--solid);border:1px solid var(--line);color:var(--text);font-weight:700;line-height:1}
+.meal-imgs{display:flex;gap:8px;flex-wrap:wrap}
 .pill.on{color:var(--accent-ink);background:var(--accent)}
 .aitext{white-space:pre-wrap;font-size:15px;line-height:1.5}
 .bubble{background:var(--raised);border-radius:16px;padding:10px 12px;align-self:flex-start;max-width:92%}
@@ -382,13 +387,13 @@ function bigBlob(file) {
 }
 async function estimateMeal(btn) {
   if (!ai) return toast("Die KI ist in dieser Version noch nicht angeschlossen.");
-  const text = $("#mText").value.trim(), file = $("#mPhoto").files[0];
-  if (!text && !file) return toast("Beschreibe das Essen oder wähle ein Foto.");
+  const text = $("#mText").value.trim(), file = mealFiles[0];
+  if (!text && !file) return toast("Beschreibe das Essen oder wähle Fotos.");
   btn.disabled = true; btn.textContent = "Die KI schätzt …";
   try {
     const opts = { cache: false };
-    if (file) { let okImg = false; try { okImg = !!(await ai.limits()).images; } catch (e) {} if (okImg) opts.images = [await bigBlob(file)]; else if (!text) throw { code: "noimg" }; }
-    let v = await ai.json("Schätze die Nährwerte dieser Mahlzeit" + (opts.images ? " anhand des Fotos" : "") + ". Beschreibung des Nutzers: \"" + (text || "keine") + "\". Antworte nur mit einem JSON-Objekt mit genau diesen Feldern: beschreibung (kurzer deutscher Text, was es ist und ungefähr wie viel), kcal, eiweiss_g, kohlenhydrate_g, fett_g (Zahlen für die ganze Portion).", opts);
+    if (file) { let okImg = false; try { okImg = !!(await ai.limits()).images; } catch (e) {} if (okImg) opts.images = await Promise.all(mealFiles.map(bigBlob)); else if (!text) throw { code: "noimg" }; }
+    let v = await ai.json("Schätze die Nährwerte dieser Mahlzeit" + (opts.images ? " anhand der Fotos (alle zeigen dieselbe Mahlzeit, zähle nichts doppelt)" : "") + ". Beschreibung des Nutzers: \"" + (text || "keine") + "\". Antworte nur mit einem JSON-Objekt mit genau diesen Feldern: beschreibung (kurzer deutscher Text, was es ist und ungefähr wie viel), kcal, eiweiss_g, kohlenhydrate_g, fett_g (Zahlen für die ganze Portion).", opts);
     if (typeof v === "string") v = JSON.parse(v);
     if (!$("#mK")) return;
     $("#mK").value = Math.round(num(v.kcal)); $("#mP").value = Math.round(num(v.eiweiss_g)); $("#mC").value = Math.round(num(v.kohlenhydrate_g)); $("#mF").value = Math.round(num(v.fett_g));
@@ -447,7 +452,8 @@ const ICON = {
   ki: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16v4M17 18h4"/>'
 };
 const TABS = [["start", "Start"], ["training", "Training"], ["profil", "Profil"], ["essen", "Essen"], ["ki", "KI"]];
-let tab = "training", foodDay = isoDay(new Date()), kiRange = "tag", actOpen = false, mealOpen = false;
+let tab = "training", foodDay = isoDay(new Date()), kiRange = "tag", actOpen = false, mealOpen = false, mealFiles = [];
+const MAX_PHOTOS = 4;
 function drawTabs() {
   $("#tabs").innerHTML = TABS.map(([id, label]) => `<button data-tab="${id}" ${tab === id ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[id]}</svg>${label}</button>`).join("");
 }
@@ -508,13 +514,14 @@ const VIEWS = {
       <div class="grid2">${SUPPS.map((n) => `<button class="supp" data-supp="${n}" aria-pressed="${took.includes(n)}"><span class="box" aria-hidden="true">${took.includes(n) ? "✓" : ""}</span>${n}</button>`).join("")}</div></div>
     <div class="card">${mealOpen ? `<form id="mealForm" style="display:flex;flex-direction:column;gap:10px">
       <label for="mText">Was hast du gegessen?<textarea id="mText" maxlength="200" placeholder="z. B. 2 Rühreier, Vollkornbrot, Banane" required></textarea></label>
-      <label for="mPhoto">Foto (freiwillig)<input id="mPhoto" type="file" accept="image/*"></label>
+      <label for="mPhoto">Fotos (freiwillig, bis zu ${MAX_PHOTOS})<input id="mPhoto" type="file" accept="image/*" multiple></label>
+      <div id="mPrev" class="prev-row"></div>
       <div class="grid4"><label for="mK">kcal<input id="mK" type="number" inputmode="decimal" min="0"></label><label for="mP">Eiweiß g<input id="mP" type="number" inputmode="decimal" min="0"></label><label for="mC">Kohlenh. g<input id="mC" type="number" inputmode="decimal" min="0"></label><label for="mF">Fett g<input id="mF" type="number" inputmode="decimal" min="0"></label></div>
       <button type="button" class="btn ghost" data-est>Nährwerte von der KI schätzen lassen</button>
       <p class="small muted">Die KI schätzt aus Foto oder Beschreibung. Das ist ein Richtwert. Genaue Werte stehen auf der Packung.</p>
       <div class="grid2"><button type="button" class="btn ghost" data-meal-toggle>Abbrechen</button><button class="btn">Speichern</button></div></form>`
       : `<button class="btn wide" data-meal-toggle>Essen eintragen</button>`}</div>
-    ${meals.length ? meals.map((m) => `<div class="card"><div class="row" style="flex-wrap:nowrap;align-items:flex-start">${m.img ? `<img class="thumb" src="${m.img}" alt="">` : ""}<div style="flex:1"><p>${esc(m.text)}</p><p class="small muted">${fmt(num(m.kcal))} kcal · ${fmt(num(m.p))} g Eiweiß · ${fmt(num(m.c))} g KH · ${fmt(num(m.f))} g Fett</p></div></div><button class="link" data-del-m="${m.id}">Löschen</button></div>`).join("") : `<p class="small muted">Für diesen Tag ist noch nichts eingetragen.</p>`}`;
+    ${meals.length ? meals.map((m) => `<div class="card"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div style="flex:1"><p>${esc(m.text)}</p><p class="small muted">${fmt(num(m.kcal))} kcal · ${fmt(num(m.p))} g Eiweiß · ${fmt(num(m.c))} g KH · ${fmt(num(m.f))} g Fett</p></div></div>${(m.imgs || (m.img ? [m.img] : [])).length ? `<div class="meal-imgs">${(m.imgs || [m.img]).map((u) => `<img class="thumb" src="${u}" alt="">`).join("")}</div>` : ""}<button class="link" data-del-m="${m.id}">Löschen</button></div>`).join("") : `<p class="small muted">Für diesen Tag ist noch nichts eingetragen.</p>`}`;
   },
   ki() {
     const days = kiRange === "tag" ? 1 : kiRange === "woche" ? 7 : 30;
@@ -543,7 +550,8 @@ $("#view").addEventListener("click", (e) => {
   else if (d.start) startWorkout(d.start);
   else if ("resume" in d) openWorkout();
   else if ("actToggle" in d) { actOpen = !actOpen; render(); }
-  else if ("mealToggle" in d) { mealOpen = !mealOpen; render(); }
+  else if ("mealToggle" in d) { mealOpen = !mealOpen; mealFiles = []; render(); }
+  else if (d.rmPhoto) { mealFiles.splice(Number(d.rmPhoto), 1); drawMealPrev(); }
   else if (d.day) { const x = new Date(foodDay + "T12:00"); x.setDate(x.getDate() + Number(d.day)); foodDay = isoDay(x); render(); }
   else if (d.range) { kiRange = d.range; render(); }
   else if (d.supp) { S.supps = S.supps || {}; const list = S.supps[foodDay] || []; S.supps[foodDay] = list.includes(d.supp) ? list.filter((n) => n !== d.supp) : list.concat(d.supp); if (!S.supps[foodDay].length) delete S.supps[foodDay]; save(); const top = $("#view").scrollTop; render(); $("#view").scrollTop = top; }
@@ -566,9 +574,8 @@ $("#view").addEventListener("submit", (e) => {
   if (e.target.id === "chatForm") { const q = $("#chatIn").value.trim(); if (q) runChat(q); }
   if (e.target.id === "mealForm") {
     const meal = { id: uid(), date: foodDay, text: $("#mText").value.trim(), kcal: $("#mK").value, p: $("#mP").value, c: $("#mC").value, f: $("#mF").value };
-    const file = $("#mPhoto").files[0];
-    const done = () => { S.meals.push(meal); save(); mealOpen = false; render(); };
-    if (file) shrink(file).then((url) => { meal.img = url; done(); }, done); else done();
+    const done = () => { S.meals.push(meal); save(); mealOpen = false; mealFiles = []; render(); };
+    if (mealFiles.length) Promise.all(mealFiles.map((f) => shrink(f).catch(() => null))).then((urls) => { meal.imgs = urls.filter(Boolean); done(); }, done); else done();
   }
 });
 function fit(file, max, q) {
@@ -577,6 +584,11 @@ function fit(file, max, q) {
     img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); ok(c.toDataURL("image/jpeg", q)); };
     img.onerror = no; img.src = url;
   });
+}
+function drawMealPrev() {
+  const box = $("#mPrev"); if (!box) return;
+  box.querySelectorAll("img").forEach((i) => URL.revokeObjectURL(i.src));
+  box.innerHTML = mealFiles.map((f, i) => `<span class="prev-item"><img class="thumb" src="${URL.createObjectURL(f)}" alt="Foto ${i + 1}"><button type="button" data-rm-photo="${i}" aria-label="Foto ${i + 1} entfernen">×</button></span>`).join("");
 }
 function shrink(file) {
   return new Promise((ok, no) => {
@@ -625,6 +637,11 @@ function importHevy(text) {
   save(); return n;
 }
 $("#view").addEventListener("change", (e) => {
+  if (e.target.id === "mPhoto") {
+    const add = Array.from(e.target.files || []); e.target.value = "";
+    if (mealFiles.length + add.length > MAX_PHOTOS) toast("Höchstens " + MAX_PHOTOS + " Fotos pro Mahlzeit.");
+    mealFiles = mealFiles.concat(add).slice(0, MAX_PHOTOS); return drawMealPrev();
+  }
   if (e.target.id === "partyFile" && e.target.files[0]) return fit(e.target.files[0], 640, .82).then((url) => { S.partyImg = url; save(); render(); toast("Abschlussbild gespeichert."); }, () => toast("Das Bild konnte nicht gelesen werden."));
   if (e.target.id !== "csv" || !e.target.files[0]) return;
   const fr = new FileReader();
