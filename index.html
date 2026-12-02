@@ -143,7 +143,12 @@ nav.tabs{margin:0 14px 14px;border:1px solid var(--line);border-radius:30px}
 /* Eigenständige App: Platz für Statusleiste und Home-Balken, Login */
 header.top{padding-top:calc(18px + env(safe-area-inset-top))}
 #workout header{padding-top:calc(12px + env(safe-area-inset-top))}
-nav.tabs{margin-bottom:calc(14px + env(safe-area-inset-bottom))}
+/* Tab-Bar schwebt über dem Inhalt, der Inhalt läuft darunter durch bis zum unteren Rand */
+nav.tabs{position:absolute;left:14px;right:14px;bottom:max(14px,env(safe-area-inset-bottom));margin:0;z-index:5;background:rgba(30,42,36,.72)}
+main{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+#toast{bottom:calc(104px + env(safe-area-inset-bottom))}
+/* Vom Home-Bildschirm gestartet: ganze Bildschirmhöhe nutzen (iOS rechnet sonst die Statusleiste doppelt ab) */
+@media (display-mode:standalone){html,body,#app{height:100vh}}
 #rest{padding-bottom:calc(10px + env(safe-area-inset-bottom))}
 #login{position:absolute;inset:0;z-index:100;background:var(--scene);display:none;flex-direction:column;justify-content:center;gap:16px;padding:calc(24px + env(safe-area-inset-top)) 20px 24px;overflow-y:auto}
 #login.on{display:flex}
@@ -730,6 +735,13 @@ $("#lNew").addEventListener("click", () => doLogin(true));
 // Kein Zoomen mit zwei Fingern; den Doppeltipp-Zoom schaltet touch-action im CSS ab
 ["gesturestart", "gesturechange", "gestureend"].forEach((n) => document.addEventListener(n, (e) => e.preventDefault(), { passive: false }));
 document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+function fullHeight() {
+  const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  if (!standalone || innerWidth > innerHeight) return;
+  const want = Math.max(screen.height, innerHeight), has = $("#app").getBoundingClientRect().height;
+  if (has < want - 2) [document.documentElement, document.body, $("#app")].forEach((el) => { el.style.height = want + "px"; });
+}
+fullHeight(); addEventListener("resize", fullHeight); addEventListener("pageshow", fullHeight);
 boot();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
