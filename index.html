@@ -393,7 +393,7 @@ async function estimateMeal(btn) {
   try {
     const opts = { cache: false };
     if (file) { let okImg = false; try { okImg = !!(await ai.limits()).images; } catch (e) {} if (okImg) opts.images = await Promise.all(mealFiles.map(bigBlob)); else if (!text) throw { code: "noimg" }; }
-    let v = await ai.json("Schätze die Nährwerte dieser Mahlzeit" + (opts.images ? " anhand der Fotos (alle zeigen dieselbe Mahlzeit, zähle nichts doppelt)" : "") + ". Beschreibung des Nutzers: \"" + (text || "keine") + "\". Antworte nur mit einem JSON-Objekt mit genau diesen Feldern: beschreibung (kurzer deutscher Text, was es ist und ungefähr wie viel), kcal, eiweiss_g, kohlenhydrate_g, fett_g (Zahlen für die ganze Portion).", opts);
+    let v = await ai.json("Schätze die Nährwerte dieser Mahlzeit" + (opts.images ? " anhand der Fotos (alle zeigen dieselbe Mahlzeit, zähle nichts doppelt)" : "") + ". Beschreibung des Nutzers: \"" + (text || "keine") + "\". Antworte nur mit einem JSON-Objekt mit genau diesen Feldern: beschreibung (kurzer deutscher Text, was es ist und ungefähr wie viel), kcal, eiweiss_g, kohlenhydrate_g, fett_g (Zahlen für die gesamte gegessene Menge). Mengenangaben in der Beschreibung gehen vor dem, was auf dem Foto zu sehen ist: Steht dort zum Beispiel doppelt, 2x, 4x, die Hälfte oder dass das Foto nur einen Teil oder den Rest zeigt, dann rechne die Werte des Fotos entsprechend hoch oder herunter und nenne den Faktor in der beschreibung.", opts);
     if (typeof v === "string") v = JSON.parse(v);
     if (!$("#mK")) return;
     $("#mK").value = Math.round(num(v.kcal)); $("#mP").value = Math.round(num(v.eiweiss_g)); $("#mC").value = Math.round(num(v.kohlenhydrate_g)); $("#mF").value = Math.round(num(v.fett_g));
@@ -513,7 +513,7 @@ const VIEWS = {
     <div class="card"><div class="row"><h3>Supplements</h3><span class="small muted">${SUPPS.filter((n) => took.includes(n)).length} von ${SUPPS.length}</span></div>
       <div class="grid2">${SUPPS.map((n) => `<button class="supp" data-supp="${n}" aria-pressed="${took.includes(n)}"><span class="box" aria-hidden="true">${took.includes(n) ? "✓" : ""}</span>${n}</button>`).join("")}</div></div>
     <div class="card">${mealOpen ? `<form id="mealForm" style="display:flex;flex-direction:column;gap:10px">
-      <label for="mText">Was hast du gegessen?<textarea id="mText" maxlength="200" placeholder="z. B. 2 Rühreier, Vollkornbrot, Banane" required></textarea></label>
+      <label for="mText">Was hast du gegessen?<textarea id="mText" maxlength="200" placeholder="z. B. 2 Rühreier, Vollkornbrot, Banane. Mit Foto auch: doppelte Menge, 4x, nur die Hälfte" required></textarea></label>
       <label for="mPhoto">Fotos (freiwillig, bis zu ${MAX_PHOTOS})<input id="mPhoto" type="file" accept="image/*" multiple></label>
       <div id="mPrev" class="prev-row"></div>
       <div class="grid4"><label for="mK">kcal<input id="mK" type="number" inputmode="decimal" min="0"></label><label for="mP">Eiweiß g<input id="mP" type="number" inputmode="decimal" min="0"></label><label for="mC">Kohlenh. g<input id="mC" type="number" inputmode="decimal" min="0"></label><label for="mF">Fett g<input id="mF" type="number" inputmode="decimal" min="0"></label></div>
