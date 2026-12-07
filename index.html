@@ -236,6 +236,13 @@ const ROUTINES = [
     R("Seitheben (Kurzhantel)", 3, "9–12", "Je"),
     R("Seitlicher Ausfallschritt", 1, "", "", 0) ] }
 ];
+// Richtwerte für Muskelaufbau: Grundumsatz (Mifflin-St Jeor, männlich) mal Aktivität plus kleiner Überschuss, Eiweiß 1,8 g je kg
+function goalsFrom(wKg, hCm, age) {
+  const bmr = 10 * wKg + 6.25 * hCm - 5 * age + 5;
+  return { kcal: Math.round((bmr * 1.7 + 250) / 50) * 50, p: Math.round(1.8 * wKg / 5) * 5 };
+}
+const GOAL_DEFAULT = { kcal: 3000, p: 130 };
+const goals = () => ({ kcal: num(S.goals && S.goals.kcal) || GOAL_DEFAULT.kcal, p: num(S.goals && S.goals.p) || GOAL_DEFAULT.p });
 const SUPPS = ["Kreatin", "Omega 3", "D3", "Magnesium (abends)"];
 const SPORTS = ["Tennis", "Golf", "Laufen", "Radfahren", "Schwimmen", "Fußball", "Wandern", "Sonstiges"];
 
@@ -327,6 +334,48 @@ async function doLogout() {
 }
 window.addEventListener("online", () => { if (me) doPush(); });
 
+/* ---------- Mitteilungen ---------- */
+const PUSH_FLAG = "treues-stueck-push";
+const pushCan = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const pushOn = () => { try { return pushCan() && Notification.permission === "granted" && localStorage.getItem(PUSH_FLAG) === "1"; } catch (e) { return false; } };
+const b64Bytes = (t) => { const pad = "=".repeat((4 - t.length % 4) % 4), raw = atob((t + pad).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
+async function pushCall(body) {
+  const r = await sb.functions.invoke("push", { body });
+  if (r.error) { const st = r.error.context && r.error.context.status; throw { code: st === 404 ? "not_deployed" : "failed", detail: st ? "Status " + st : r.error.message }; }
+  if (r.data && r.data.error) throw { code: r.data.error, detail: r.data.detail };
+  return r.data || {};
+}
+const pushErr = (e) => e && e.code === "not_deployed" ? "Die Mitteilungen sind in Supabase noch nicht eingerichtet." : "Das hat nicht geklappt." + (e && (e.detail || e.message) ? " (" + String(e.detail || e.message).slice(0, 140) + ")" : "");
+async function pushAction(what, btn) {
+  btn.disabled = true;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (what === "on") {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") throw { detail: "In den iPhone-Einstellungen sind Mitteilungen für diese App nicht erlaubt" };
+      const key = (await pushCall({ action: "key" })).key;
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64Bytes(key) });
+      await pushCall({ action: "subscribe", sub: sub.toJSON(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      localStorage.setItem(PUSH_FLAG, "1"); toast("Mitteilungen sind eingeschaltet.");
+    } else if (what === "off") {
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) { await pushCall({ action: "unsubscribe", endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+      localStorage.removeItem(PUSH_FLAG); toast("Mitteilungen sind ausgeschaltet.");
+    } else if (what === "test") {
+      const r = await pushCall({ action: "test" });
+      toast(r.sent ? "Testmitteilung ist unterwegs. Sperr kurz den Bildschirm." : "Kein Gerät angemeldet. Schalte die Mitteilungen aus und wieder ein.");
+    }
+  } catch (e) { toast(pushErr(e)); }
+  if (tab === "profil") render();
+}
+// Pausen-Ende an den Server melden, damit die Mitteilung auch bei gesperrtem Handy kommt
+let restPushT = null;
+function pushRest(end, name) {
+  if (!pushOn() || !sb || !me) return;
+  clearTimeout(restPushT);
+  restPushT = setTimeout(() => { pushCall({ action: "rest", end, text: name ? "Weiter mit " + name + "." : "" }).catch(() => {}); }, 400);
+}
+
 /* ---------- KI ---------- */
 let ai = null, aiReady = false, aiBusy = "";
 const aiOut = { tag: "", woche: "", monat: "", coach: "" };
@@ -373,6 +422,7 @@ function makeAi() {
 function dataText(days) {
   const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - (days - 1));
   const iso = isoDay(from), L = [];
+  L.push("Tagesziele für Muskelaufbau: " + goals().kcal + " kcal und " + goals().p + " g Eiweiß.");
   L.push("Heute ist " + isoDay(new Date()) + ". Trainingsplan: A-Day, B-Day, C-Day im Wechsel. Gewichte in " + U() + ".");
   const ws = S.workouts.filter((w) => w.start >= from.getTime()).sort((x, y) => x.start - y.start);
   L.push("KRAFTTRAINING (" + ws.length + "):");
@@ -571,6 +621,18 @@ const VIEWS = {
     return `<h2>Insgesamt</h2>
     <div class="stats"><div class="stat"><b>${S.workouts.length}</b><span>Trainings</span></div><div class="stat"><b>${fmt(vol)}</b><span>${U()} bewegt</span></div><div class="stat"><b>${S.activities.length}</b><span>Aktivitäten</span></div></div>
     <div class="card"><h3>Deine Rekorde</h3><p class="small muted">Schwerstes Gewicht und geschätztes Maximum für eine Wiederholung (1RM). Aufwärmsätze zählen nicht.</p>${names.length ? `<ul class="plain">${names.map(recRow).join("")}</ul>` : `<p class="small muted">Erscheint nach deinem ersten Training.</p>`}</div>
+    <div class="card"><h3>Tagesziele</h3><p class="small muted">${S.goals && S.goals.kcal ? "" : "Im Moment gelten Standardwerte. "}Trag Gewicht, Größe und Alter ein und tipp auf Berechnen. Du kannst die Ziele danach von Hand anpassen.</p>
+      <form id="goalForm" style="display:flex;flex-direction:column;gap:10px">
+        <div class="grid2"><label for="gW">Gewicht<input id="gW" type="number" inputmode="decimal" min="30" max="400" step="0.1" value="${esc(S.goals && S.goals.w || "")}"></label><label for="gU">Einheit<select id="gU"><option value="kg" ${S.goals && S.goals.wu === "lbs" ? "" : "selected"}>kg</option><option value="lbs" ${S.goals && S.goals.wu === "lbs" ? "selected" : ""}>lbs</option></select></label></div>
+        <div class="grid2"><label for="gH">Größe in cm<input id="gH" type="number" inputmode="numeric" min="120" max="230" value="${esc(S.goals && S.goals.h || "")}"></label><label for="gA">Alter<input id="gA" type="number" inputmode="numeric" min="12" max="99" value="${esc(S.goals && S.goals.age || "")}"></label></div>
+        <button type="button" class="btn ghost" data-goal-calc>Berechnen</button>
+        <div class="grid2"><label for="gK">kcal pro Tag<input id="gK" type="number" inputmode="numeric" min="1200" max="7000" step="50" value="${goals().kcal}" required></label><label for="gP">Eiweiß in g pro Tag<input id="gP" type="number" inputmode="numeric" min="40" max="350" step="5" value="${goals().p}" required></label></div>
+        <button class="btn">Ziele speichern</button>
+        <p class="small muted">Das sind Richtwerte für Muskelaufbau bei regelmäßigem Training. Steigt dein Gewicht über zwei bis drei Wochen nicht, erhöh die Kalorien um 150 bis 200. Bei gesundheitlichen Fragen sprich mit einem Arzt.</p>
+      </form></div>
+    <div class="card"><div class="row"><h3>Mitteilungen</h3><span class="pill ${pushOn() ? "on" : ""}">${pushOn() ? "eingeschaltet" : "aus"}</span></div>
+      <p class="small muted">${pushCan() ? "Pause vorbei, Essens-Erinnerung um 20 Uhr (nur wenn zum Tagesziel noch etwas fehlt) und dein KI-Überblick um 17 Uhr." : "Mitteilungen gehen nur, wenn du die App vom Home-Bildschirm öffnest."}</p>
+      ${pushCan() ? (pushOn() ? `<div class="grid2"><button class="btn ghost" data-push="test">Testmitteilung</button><button class="btn ghost" data-push="off">Ausschalten</button></div>` : `<button class="btn" data-push="on">Mitteilungen einschalten</button>`) : ""}</div>
     <div class="card"><h3>Abschlussbild</h3><div class="row" style="flex-wrap:nowrap;justify-content:flex-start"><img class="thumb" src="${S.partyImg || "icons/icon-192.png"}" alt=""><p class="small muted">Dieses Bild fliegt nach jedem Training ein. Es liegt nur in deinem Konto und nicht im öffentlichen Code.</p></div>
       <label for="partyFile">Bild wählen<input id="partyFile" type="file" accept="image/*"></label></div>
     <div class="card"><h3>Hevy-Daten übernehmen</h3><p class="small muted">In Hevy: Profil → Einstellungen → Export &amp; Import Data → Export. Die Datei hier auswählen. Schon vorhandene Trainings werden nicht doppelt angelegt.</p>
@@ -582,7 +644,7 @@ const VIEWS = {
     const meals = S.meals.filter((m) => m.date === foodDay), took = (S.supps && S.supps[foodDay]) || [];
     const sum = (k) => meals.reduce((a, m) => a + num(m[k]), 0);
     return `<div class="row"><button class="btn ghost" data-day="-1" aria-label="Tag zurück">‹</button><h2>${foodDay === isoDay(new Date()) ? "Heute" : niceDay(foodDay)}</h2><button class="btn ghost" data-day="1" aria-label="Tag vor">›</button></div>
-    <div class="stats" style="grid-template-columns:repeat(4,1fr)"><div class="stat"><b>${fmt(sum("kcal"))}</b><span>kcal</span></div><div class="stat"><b>${fmt(sum("p"))}</b><span>g Eiweiß</span></div><div class="stat"><b>${fmt(sum("c"))}</b><span>g Kohlenh.</span></div><div class="stat"><b>${fmt(sum("f"))}</b><span>g Fett</span></div></div>
+    <div class="stats" style="grid-template-columns:repeat(4,1fr)"><div class="stat"><b>${fmt(sum("kcal"))}</b><span>von ${fmt(goals().kcal)} kcal</span></div><div class="stat"><b>${fmt(sum("p"))}</b><span>von ${fmt(goals().p)} g Eiweiß</span></div><div class="stat"><b>${fmt(sum("c"))}</b><span>g Kohlenh.</span></div><div class="stat"><b>${fmt(sum("f"))}</b><span>g Fett</span></div></div>
     <div class="card"><div class="row"><h3>Supplements</h3><span class="small muted">${SUPPS.filter((n) => took.includes(n)).length} von ${SUPPS.length}</span></div>
       <div class="grid2">${SUPPS.map((n) => `<button class="supp" data-supp="${n}" aria-pressed="${took.includes(n)}"><span class="box" aria-hidden="true">${took.includes(n) ? "✓" : ""}</span>${n}</button>`).join("")}</div></div>
     <div class="card">${mealOpen ? `<form id="mealForm" style="display:flex;flex-direction:column;gap:10px">
@@ -632,6 +694,12 @@ $("#view").addEventListener("click", (e) => {
   else if (d.supp) { S.supps = S.supps || {}; const list = S.supps[foodDay] || []; S.supps[foodDay] = list.includes(d.supp) ? list.filter((n) => n !== d.supp) : list.concat(d.supp); if (!S.supps[foodDay].length) delete S.supps[foodDay]; save(); const top = $("#view").scrollTop; render(); $("#view").scrollTop = top; }
   else if (d.ai) runAi(d.ai);
   else if ("est" in d) estimateMeal(t);
+  else if (d.push) pushAction(d.push, t);
+  else if ("goalCalc" in d) {
+    const w = num($("#gW").value) * ($("#gU").value === "lbs" ? 0.4536 : 1), h = num($("#gH").value), a = num($("#gA").value);
+    if (!w || !h || !a) return toast("Trag zuerst Gewicht, Größe und Alter ein.");
+    const g = goalsFrom(w, h, a); $("#gK").value = g.kcal; $("#gP").value = g.p; toast("Berechnet. Zum Übernehmen auf Ziele speichern tippen.");
+  }
   else if ("cmp" in d) compareModels(t);
   else if (d.reM) estimateSaved(d.reM, t);
   else if ("logout" in d) ask("Abmelden? Deine Daten bleiben online gesichert.", doLogout);
@@ -647,6 +715,10 @@ $("#view").addEventListener("submit", (e) => {
     const min = num($("#aMin").value); if (min <= 0) return toast("Bitte die Dauer in Minuten eintragen.");
     S.activities.push({ id: uid(), sport: $("#aSport").value, date: $("#aDate").value || isoDay(new Date()), min, note: $("#aNote").value.trim() });
     save(); actOpen = false; tab = "start"; render(); toast("Aktivität gespeichert.");
+  }
+  if (e.target.id === "goalForm") {
+    S.goals = { kcal: Math.round(num($("#gK").value)), p: Math.round(num($("#gP").value)), w: $("#gW").value, wu: $("#gU").value, h: $("#gH").value, age: $("#gA").value };
+    save(); render(); toast("Ziele gespeichert: " + S.goals.kcal + " kcal, " + S.goals.p + " g Eiweiß.");
   }
   if (e.target.id === "chatForm") { const q = $("#chatIn").value.trim(); if (q) runChat(q); }
   if (e.target.id === "mealForm") {
@@ -757,7 +829,7 @@ $("#wBody").addEventListener("click", (e) => {
     s.done = !s.done;
     if (s.done && prev) { if (s.w === "") s.w = prev.w; if (s.r === "") s.r = prev.r; }
     save(); drawWorkout();
-    if (s.done && ex.rest) startRest(ex.rest);
+    if (s.done && ex.rest) startRest(ex.rest, ex.n);
   }
 });
 $("#wDiscard").onclick = () => ask("Training verwerfen? Die Einträge gehen verloren.", () => { S.active = null; save(); stopRest(); $("#workout").classList.remove("on"); render(); });
@@ -773,12 +845,15 @@ function tick() { if (!S.active) return; $("#wTime").textContent = clock((Date.n
 
 /* ---------- Pausentimer ---------- */
 let rest = null, audio = null;
-function startRest(sec) {
+let restName = "";
+function startRest(sec, name) {
+  restName = name || "";
   try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
   rest = { end: Date.now() + sec * 1000, total: sec, rang: false };
   $("#rest").classList.add("on"); $("#rest").classList.remove("done"); $("#restLabel").textContent = "Pause"; restTick();
+  pushRest(rest.end, restName);
 }
-function stopRest() { rest = null; $("#rest").classList.remove("on", "done"); }
+function stopRest() { if (rest && !rest.rang) pushRest(0, ""); rest = null; $("#rest").classList.remove("on", "done"); }
 function restTick() {
   if (!rest) return;
   const left = (rest.end - Date.now()) / 1000;
@@ -798,6 +873,7 @@ $("#rest").addEventListener("click", (e) => {
   if (b.dataset.rest === "skip") return stopRest();
   if (rest.rang) return;
   rest.end += Number(b.dataset.rest) * 1000; rest.total = Math.max(rest.total, (rest.end - Date.now()) / 1000);
+  pushRest(rest.end, restName);
 });
 
 /* ---------- Abschluss mit Bild und Konfetti ---------- */
@@ -847,7 +923,11 @@ function fullHeight() {
 }
 fullHeight(); addEventListener("resize", fullHeight); addEventListener("pageshow", fullHeight);
 boot();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.addEventListener("message", (e) => { const t = e.data && e.data.tab; if (TABS.some((x) => x[0] === t)) { tab = t; render(); } });
+}
+{ const h = location.hash.slice(1); if (TABS.some((x) => x[0] === h)) { tab = h; render(); } }
 </script>
 </body>
 </html>
