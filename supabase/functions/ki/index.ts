@@ -1,0 +1,58 @@
+// Treues Stück: Zwischenstation für die KI.
+// Die App schickt ihre Frage hierher, diese Funktion fragt Claude und gibt die Antwort zurück.
+// Der geheime Schlüssel liegt nur in den Supabase-Secrets und nie in der App.
+//
+// Nötige Secrets (Supabase > Edge Functions > Secrets):
+//   ANTHROPIC_API_KEY  der Schlüssel aus der Claude Console
+//   KI_EMAIL           die E-Mail, mit der du dich in der App anmeldest (mehrere mit Komma trennen)
+
+const SB_URL = Deno.env.get("SUPABASE_URL") ?? "https://kxsukevninvpyvkynxmy.supabase.co";
+const SB_PUBLIC_KEY = "sb_publishable_qSY_N_ar6cGW2_TIF1NkPA_zT8UpGNJ"; // öffentlicher Schlüssel
+const MODELS: Record<string, string> = { quick: "claude-haiku-5-5", default: "claude-sonnet-5-5" };
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "method" }, 405);
+  try {
+    // 1. Wer fragt? Nur angemeldete Nutzer, deren E-Mail freigegeben ist.
+    const who = await fetch(SB_URL + "/auth/v1/user", {
+      headers: { Authorization: req.headers.get("Authorization") ?? "", apikey: SB_PUBLIC_KEY },
+    });
+    if (!who.ok) return json({ error: "not_signed_in" }, 401);
+    const user = await who.json();
+    const allowed = (Deno.env.get("KI_EMAIL") ?? "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+    if (!allowed.length) return json({ error: "no_email_set" }, 500);
+    if (!allowed.includes(String(user.email ?? "").toLowerCase())) return json({ error: "not_allowed" }, 403);
+
+    const key = Deno.env.get("ANTHROPIC_API_KEY");
+    if (!key) return json({ error: "no_key" }, 500);
+
+    // 2. Anfrage begrenzen, damit nichts aus dem Ruder läuft.
+    const body = await req.json();
+    const messages = Array.isArray(body.messages) ? body.messages.slice(-24) : [];
+    if (!messages.length) return json({ error: "empty" }, 400);
+    const model = MODELS[body.tier] ?? MODELS.default;
+    const max_tokens = Math.max(100, Math.min(Number(body.max_tokens) || 700, 1200));
+
+    // 3. Claude fragen.
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model, max_tokens, messages }),
+    });
+    const d = await r.json();
+    if (!r.ok) return json({ error: r.status === 429 ? "rate_limited" : "ai_error", detail: d?.error?.message ?? "" }, 502);
+    const text = (d.content ?? []).filter((b: { type: string }) => b.type === "text").map((b: { text: string }) => b.text).join("");
+    return json({ text });
+  } catch (e) {
+    return json({ error: "failed", detail: String(e) }, 500);
+  }
+});

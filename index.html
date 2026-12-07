@@ -331,7 +331,42 @@ window.addEventListener("online", () => { if (me) doPush(); });
 let ai = null, aiReady = false, aiBusy = "";
 const aiOut = { tag: "", woche: "", monat: "", coach: "" };
 const chatLog = [];
-function aiErr(e) { return e && e.code === "not_granted" ? "Die KI wurde nicht erlaubt. Tippe noch einmal und bestätige die Abfrage." : e && e.code === "rate_limited" ? "Zu viele Anfragen. Warte kurz und versuch es noch einmal." : "Das hat gerade nicht geklappt. Versuch es noch einmal."; }
+function aiErr(e) {
+  const c = e && e.code;
+  return c === "rate_limited" ? "Zu viele Anfragen. Warte kurz und versuch es noch einmal."
+    : c === "not_allowed" ? "Dieses Konto ist für die KI nicht freigegeben."
+    : c === "no_key" || c === "no_email_set" || c === "not_deployed" ? "Die KI ist in Supabase noch nicht fertig eingerichtet."
+    : c === "not_signed_in" ? "Bitte melde dich neu an."
+    : c === "offline" ? "Keine Verbindung. Prüfe dein Internet."
+    : "Das hat gerade nicht geklappt. Versuch es noch einmal." + (e && e.detail ? " (" + String(e.detail).slice(0, 120) + ")" : "");
+}
+// Die KI läuft über die Supabase-Funktion "ki". Der geheime Schlüssel liegt nur dort.
+const blobB64 = (blob) => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.onerror = no; fr.readAsDataURL(blob); });
+function makeAi() {
+  const call = async (input, opts) => {
+    opts = opts || {};
+    let messages = typeof input === "string" ? [{ role: "user", content: input }] : input.map((m) => ({ role: m.role, content: m.content }));
+    if (opts.images && opts.images.length) {
+      const blocks = await Promise.all(opts.images.map(async (b) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: await blobB64(b) } })));
+      const last = messages[messages.length - 1];
+      messages = messages.slice(0, -1).concat({ role: "user", content: blocks.concat({ type: "text", text: last.content }) });
+    }
+    let r;
+    try { r = await sb.functions.invoke("ki", { body: { messages, tier: opts.tier || "default", max_tokens: opts.max_tokens || 700 } }); } catch (e) { throw { code: "offline" }; }
+    if (r.error) {
+      let info = null; try { info = await r.error.context.json(); } catch (e) {}
+      if (info && info.error) throw { code: info.error, detail: info.detail };
+      const st = r.error.context && r.error.context.status;
+      throw { code: st === 404 ? "not_deployed" : st === 401 ? "not_signed_in" : /fetch|network/i.test(String(r.error.message)) ? "offline" : "failed", detail: st ? "Status " + st : r.error.message };
+    }
+    const text = r.data && r.data.text || "";
+    if (opts.onText) opts.onText({ text });
+    return { text };
+  };
+  call.json = async (input, opts) => { const t = (await call(input, opts)).text, m = /\{[\s\S]*\}/.exec(t); if (!m) throw { code: "failed", detail: "keine Zahlen in der Antwort" }; return JSON.parse(m[0]); };
+  call.limits = async () => ({ images: true });
+  return call;
+}
 function dataText(days) {
   const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - (days - 1));
   const iso = isoDay(from), L = [];
@@ -373,7 +408,7 @@ async function runChat(q) {
   const msgs = chatLog.slice(0, -1).map((m, i) => i === 0 ? { role: "user", content: AI_RULES + " Antworte kurz, höchstens 120 Wörter, außer es wird mehr verlangt.\n\nDATEN der letzten 30 Tage:\n" + dataText(30) + "\n\nFRAGE: " + m.content } : m);
   const last = chatLog[chatLog.length - 1];
   try {
-    const r = await ai(msgs, { cache: false, onText: (t) => { last.content = t.text || "…"; const el = document.getElementById("chat-last"); if (el) el.textContent = last.content; } });
+    const r = await ai(msgs, { cache: false, tier: "quick", onText: (t) => { last.content = t.text || "…"; const el = document.getElementById("chat-last"); if (el) el.textContent = last.content; } });
     last.content = r.text;
   } catch (e) { chatLog.pop(); chatLog.pop(); toast(aiErr(e)); }
   aiBusy = ""; if (tab === "ki") { render(); const box = $("#view"); box.scrollTop = box.scrollHeight; }
@@ -391,7 +426,7 @@ async function estimateMeal(btn) {
   if (!text && !file) return toast("Beschreibe das Essen oder wähle Fotos.");
   btn.disabled = true; btn.textContent = "Die KI schätzt …";
   try {
-    const opts = { cache: false };
+    const opts = { cache: false, tier: "quick", max_tokens: 400 };
     if (file) { let okImg = false; try { okImg = !!(await ai.limits()).images; } catch (e) {} if (okImg) opts.images = await Promise.all(mealFiles.map(bigBlob)); else if (!text) throw { code: "noimg" }; }
     let v = await ai.json("Schätze die Nährwerte dieser Mahlzeit" + (opts.images ? " anhand der Fotos (alle zeigen dieselbe Mahlzeit, zähle nichts doppelt)" : "") + ". Beschreibung des Nutzers: \"" + (text || "keine") + "\". Antworte nur mit einem JSON-Objekt mit genau diesen Feldern: beschreibung (kurzer deutscher Text, was es ist und ungefähr wie viel), kcal, eiweiss_g, kohlenhydrate_g, fett_g (Zahlen für die gesamte gegessene Menge). Mengenangaben in der Beschreibung gehen vor dem, was auf dem Foto zu sehen ist: Steht dort zum Beispiel doppelt, 2x, 4x, die Hälfte oder dass das Foto nur einen Teil oder den Rest zeigt, dann rechne die Werte des Fotos entsprechend hoch oder herunter und nenne den Faktor in der beschreibung.", opts);
     if (typeof v === "string") v = JSON.parse(v);
@@ -756,7 +791,7 @@ function celebrate(prCount, vol) {
 $("#today").textContent = new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
 render();
 if (S.active) openWorkout();
-aiReady = true;
+ai = sb ? makeAi() : null; aiReady = true;
 $("#loginForm").addEventListener("submit", (e) => { e.preventDefault(); doLogin(false); });
 $("#lNew").addEventListener("click", () => doLogin(true));
 // Kein Zoomen mit zwei Fingern; den Doppeltipp-Zoom schaltet touch-action im CSS ab
