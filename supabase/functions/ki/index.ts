@@ -8,7 +8,7 @@
 
 const SB_URL = Deno.env.get("SUPABASE_URL") ?? "https://kxsukevninvpyvkynxmy.supabase.co";
 const SB_PUBLIC_KEY = "sb_publishable_qSY_N_ar6cGW2_TIF1NkPA_zT8UpGNJ"; // öffentlicher Schlüssel
-const MODELS: Record<string, string> = { quick: "claude-haiku-5-5", default: "claude-sonnet-5-5" };
+const MODELS: Record<string, string> = { quick: "claude-haiku-5-5", default: "claude-sonnet-5-5", best: "claude-opus-5-5" };
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -57,7 +57,7 @@ Deno.serve(async (req: Request) => {
     if (!r.ok) return json({ error: r.status === 429 ? "rate_limited" : "ai_error", detail: d?.error?.message ?? "" }, 502);
     const text = (d.content ?? []).filter((b: { type: string }) => b.type === "text").map((b: { text: string }) => b.text).join("");
     if (!text) return json({ error: "empty_answer", detail: String(d.stop_reason ?? "") });
-    return json({ text });
+    return json({ text, model });
   } catch (e) {
     return json({ error: "failed", detail: String(e) }, 500);
   }
