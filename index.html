@@ -420,6 +420,19 @@ function bigBlob(file) {
     img.onerror = no; img.src = url;
   });
 }
+const mealPrompt = (text, withImg) => "Schätze die Nährwerte dieser Mahlzeit" + (withImg ? " anhand der Fotos (alle zeigen dieselbe Mahlzeit, zähle nichts doppelt)" : "") + ". Beschreibung des Nutzers: \"" + (text || "keine") + "\". Antworte nur mit einem JSON-Objekt mit genau diesen Feldern: beschreibung (kurzer deutscher Text, was es ist und ungefähr wie viel), kcal, eiweiss_g, kohlenhydrate_g, fett_g (Zahlen für die gesamte gegessene Menge). Mengenangaben in der Beschreibung gehen vor dem, was auf dem Foto zu sehen ist: Steht dort zum Beispiel doppelt, 2x, 4x, die Hälfte oder dass das Foto nur einen Teil oder den Rest zeigt, dann rechne die Werte des Fotos entsprechend hoch oder herunter und nenne den Faktor in der beschreibung.";
+async function estimateSaved(id, btn) {
+  if (!ai) return toast("Die KI ist in dieser Version noch nicht angeschlossen.");
+  const m = S.meals.find((x) => x.id === id); if (!m) return;
+  btn.disabled = true; btn.textContent = "Die KI schätzt …";
+  try {
+    const urls = m.imgs || (m.img ? [m.img] : []), opts = { cache: false, tier: "quick", max_tokens: 400 };
+    if (urls.length) opts.images = await Promise.all(urls.map((u) => fetch(u).then((r) => r.blob())));
+    const v = await ai.json(mealPrompt(m.text, !!opts.images), opts);
+    m.kcal = Math.round(num(v.kcal)); m.p = Math.round(num(v.eiweiss_g)); m.c = Math.round(num(v.kohlenhydrate_g)); m.f = Math.round(num(v.fett_g)); m.est = true;
+    save(); const top = $("#view").scrollTop; render(); $("#view").scrollTop = top; toast("Geschätzt: " + m.kcal + " kcal.");
+  } catch (e) { toast(aiErr(e)); if (btn.isConnected) { btn.disabled = false; btn.textContent = "Von der KI schätzen"; } }
+}
 async function estimateMeal(btn) {
   if (!ai) return toast("Die KI ist in dieser Version noch nicht angeschlossen.");
   const text = $("#mText").value.trim(), file = mealFiles[0];
@@ -428,7 +441,7 @@ async function estimateMeal(btn) {
   try {
     const opts = { cache: false, tier: "quick", max_tokens: 400 };
     if (file) { let okImg = false; try { okImg = !!(await ai.limits()).images; } catch (e) {} if (okImg) opts.images = await Promise.all(mealFiles.map(bigBlob)); else if (!text) throw { code: "noimg" }; }
-    let v = await ai.json("Schätze die Nährwerte dieser Mahlzeit" + (opts.images ? " anhand der Fotos (alle zeigen dieselbe Mahlzeit, zähle nichts doppelt)" : "") + ". Beschreibung des Nutzers: \"" + (text || "keine") + "\". Antworte nur mit einem JSON-Objekt mit genau diesen Feldern: beschreibung (kurzer deutscher Text, was es ist und ungefähr wie viel), kcal, eiweiss_g, kohlenhydrate_g, fett_g (Zahlen für die gesamte gegessene Menge). Mengenangaben in der Beschreibung gehen vor dem, was auf dem Foto zu sehen ist: Steht dort zum Beispiel doppelt, 2x, 4x, die Hälfte oder dass das Foto nur einen Teil oder den Rest zeigt, dann rechne die Werte des Fotos entsprechend hoch oder herunter und nenne den Faktor in der beschreibung.", opts);
+    let v = await ai.json(mealPrompt(text, !!opts.images), opts);
     if (typeof v === "string") v = JSON.parse(v);
     if (!$("#mK")) return;
     $("#mK").value = Math.round(num(v.kcal)); $("#mP").value = Math.round(num(v.eiweiss_g)); $("#mC").value = Math.round(num(v.kohlenhydrate_g)); $("#mF").value = Math.round(num(v.fett_g));
@@ -556,7 +569,7 @@ const VIEWS = {
       <p class="small muted">Die KI schätzt aus Foto oder Beschreibung. Das ist ein Richtwert. Genaue Werte stehen auf der Packung.</p>
       <div class="grid2"><button type="button" class="btn ghost" data-meal-toggle>Abbrechen</button><button class="btn">Speichern</button></div></form>`
       : `<button class="btn wide" data-meal-toggle>Essen eintragen</button>`}</div>
-    ${meals.length ? meals.map((m) => `<div class="card"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div style="flex:1"><p>${esc(m.text)}</p><p class="small muted">${fmt(num(m.kcal))} kcal · ${fmt(num(m.p))} g Eiweiß · ${fmt(num(m.c))} g KH · ${fmt(num(m.f))} g Fett</p></div></div>${(m.imgs || (m.img ? [m.img] : [])).length ? `<div class="meal-imgs">${(m.imgs || [m.img]).map((u) => `<img class="thumb" src="${u}" alt="">`).join("")}</div>` : ""}<button class="link" data-del-m="${m.id}">Löschen</button></div>`).join("") : `<p class="small muted">Für diesen Tag ist noch nichts eingetragen.</p>`}`;
+    ${meals.length ? meals.map((m) => `<div class="card"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div style="flex:1"><p>${esc(m.text)}</p><p class="small muted">${fmt(num(m.kcal))} kcal · ${fmt(num(m.p))} g Eiweiß · ${fmt(num(m.c))} g KH · ${fmt(num(m.f))} g Fett</p></div></div>${(m.imgs || (m.img ? [m.img] : [])).length ? `<div class="meal-imgs">${(m.imgs || [m.img]).map((u) => `<img class="thumb" src="${u}" alt="">`).join("")}</div>` : ""}<div class="row"><button class="link" data-re-m="${m.id}">${num(m.kcal) ? "Neu schätzen" : "Von der KI schätzen"}</button><button class="link" data-del-m="${m.id}">Löschen</button></div></div>`).join("") : `<p class="small muted">Für diesen Tag ist noch nichts eingetragen.</p>`}`;
   },
   ki() {
     const days = kiRange === "tag" ? 1 : kiRange === "woche" ? 7 : 30;
@@ -592,6 +605,7 @@ $("#view").addEventListener("click", (e) => {
   else if (d.supp) { S.supps = S.supps || {}; const list = S.supps[foodDay] || []; S.supps[foodDay] = list.includes(d.supp) ? list.filter((n) => n !== d.supp) : list.concat(d.supp); if (!S.supps[foodDay].length) delete S.supps[foodDay]; save(); const top = $("#view").scrollTop; render(); $("#view").scrollTop = top; }
   else if (d.ai) runAi(d.ai);
   else if ("est" in d) estimateMeal(t);
+  else if (d.reM) estimateSaved(d.reM, t);
   else if ("logout" in d) ask("Abmelden? Deine Daten bleiben online gesichert.", doLogout);
   else if (d.delW) ask("Dieses Training löschen?", () => { S.workouts = S.workouts.filter((w) => w.id !== d.delW); save(); render(); })
   else if (d.delA) ask("Diese Aktivität löschen?", () => { S.activities = S.activities.filter((a) => a.id !== d.delA); save(); render(); })
