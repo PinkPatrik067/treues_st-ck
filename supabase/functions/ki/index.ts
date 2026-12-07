@@ -42,17 +42,21 @@ Deno.serve(async (req: Request) => {
     const messages = Array.isArray(body.messages) ? body.messages.slice(-24) : [];
     if (!messages.length) return json({ error: "empty" }, 400);
     const model = MODELS[body.tier] ?? MODELS.default;
-    const max_tokens = Math.max(100, Math.min(Number(body.max_tokens) || 700, 1200));
+    const max_tokens = Math.max(300, Math.min(Number(body.max_tokens) || 1500, 4000));
+    // Das schnelle Modell denkt sonst erst nach und verbraucht dabei die erlaubte Antwortlänge.
+    const request: Record<string, unknown> = { model, max_tokens, messages };
+    if (body.tier === "quick") request.thinking = { type: "disabled" };
 
     // 3. Claude fragen.
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model, max_tokens, messages }),
+      body: JSON.stringify(request),
     });
     const d = await r.json();
     if (!r.ok) return json({ error: r.status === 429 ? "rate_limited" : "ai_error", detail: d?.error?.message ?? "" }, 502);
     const text = (d.content ?? []).filter((b: { type: string }) => b.type === "text").map((b: { text: string }) => b.text).join("");
+    if (!text) return json({ error: "empty_answer", detail: String(d.stop_reason ?? "") });
     return json({ text });
   } catch (e) {
     return json({ error: "failed", detail: String(e) }, 500);

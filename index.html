@@ -337,6 +337,7 @@ function aiErr(e) {
     : c === "not_allowed" ? "Dieses Konto ist für die KI nicht freigegeben."
     : c === "no_key" || c === "no_email_set" || c === "not_deployed" ? "Die KI ist in Supabase noch nicht fertig eingerichtet."
     : c === "not_signed_in" ? "Bitte melde dich neu an."
+    : c === "empty_answer" ? "Die KI hat keine Antwort geliefert. Versuch es noch einmal."
     : c === "ai_error" ? "Die KI hat die Anfrage abgelehnt." + (e.detail ? " Meldung: " + String(e.detail).slice(0, 160) : "")
     : c === "offline" ? "Keine Verbindung. Prüfe dein Internet."
     : "Das hat gerade nicht geklappt. Versuch es noch einmal." + (e && e.detail ? " (" + String(e.detail).slice(0, 120) + ")" : "");
@@ -353,7 +354,7 @@ function makeAi() {
       messages = messages.slice(0, -1).concat({ role: "user", content: blocks.concat({ type: "text", text: last.content }) });
     }
     let r;
-    try { r = await sb.functions.invoke("ki", { body: { messages, tier: opts.tier || "default", max_tokens: opts.max_tokens || 700 } }); } catch (e) { throw { code: "offline" }; }
+    try { r = await sb.functions.invoke("ki", { body: { messages, tier: opts.tier || "default", max_tokens: opts.max_tokens || (opts.tier === "quick" ? 1000 : 3000) } }); } catch (e) { throw { code: "offline" }; }
     if (r.error) {
       let info = null; try { info = await r.error.context.json(); } catch (e) {}
       if (info && info.error) throw { code: info.error, detail: info.detail };
@@ -428,7 +429,7 @@ async function estimateSaved(id, btn) {
   const m = S.meals.find((x) => x.id === id); if (!m) return;
   btn.disabled = true; btn.textContent = "Die KI schätzt …";
   try {
-    const urls = m.imgs || (m.img ? [m.img] : []), opts = { cache: false, tier: "quick", max_tokens: 400 };
+    const urls = m.imgs || (m.img ? [m.img] : []), opts = { cache: false, tier: "quick", max_tokens: 1000 };
     if (urls.length) opts.images = await Promise.all(urls.map((u) => fetch(u).then((r) => r.blob())));
     const v = await ai.json(mealPrompt(m.text, !!opts.images), opts);
     m.kcal = Math.round(num(v.kcal)); m.p = Math.round(num(v.eiweiss_g)); m.c = Math.round(num(v.kohlenhydrate_g)); m.f = Math.round(num(v.fett_g)); m.est = true;
@@ -441,7 +442,7 @@ async function estimateMeal(btn) {
   if (!text && !file) return toast("Beschreibe das Essen oder wähle Fotos.");
   btn.disabled = true; btn.textContent = "Die KI schätzt …";
   try {
-    const opts = { cache: false, tier: "quick", max_tokens: 400 };
+    const opts = { cache: false, tier: "quick", max_tokens: 1000 };
     if (file) { let okImg = false; try { okImg = !!(await ai.limits()).images; } catch (e) {} if (okImg) opts.images = await Promise.all(mealFiles.map(bigBlob)); else if (!text) throw { code: "noimg" }; }
     let v = await ai.json(mealPrompt(text, !!opts.images), opts);
     if (typeof v === "string") v = JSON.parse(v);
