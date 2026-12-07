@@ -411,7 +411,7 @@ async function runChat(q) {
   const msgs = chatLog.slice(0, -1).map((m, i) => i === 0 ? { role: "user", content: AI_RULES + " Antworte kurz, höchstens 120 Wörter, außer es wird mehr verlangt.\n\nDATEN der letzten 30 Tage:\n" + dataText(30) + "\n\nFRAGE: " + m.content } : m);
   const last = chatLog[chatLog.length - 1];
   try {
-    const r = await ai(msgs, { cache: false, tier: "quick", onText: (t) => { last.content = t.text || "…"; const el = document.getElementById("chat-last"); if (el) el.textContent = last.content; } });
+    const r = await ai(msgs, { cache: false, tier: "default", onText: (t) => { last.content = t.text || "…"; const el = document.getElementById("chat-last"); if (el) el.textContent = last.content; } });
     last.content = r.text;
   } catch (e) { chatLog.pop(); chatLog.pop(); toast(aiErr(e)); }
   aiBusy = ""; if (tab === "ki") { render(); const box = $("#view"); box.scrollTop = box.scrollHeight; }
@@ -429,7 +429,7 @@ async function estimateSaved(id, btn) {
   const m = S.meals.find((x) => x.id === id); if (!m) return;
   btn.disabled = true; btn.textContent = "Die KI schätzt …";
   try {
-    const urls = m.imgs || (m.img ? [m.img] : []), opts = { cache: false, tier: "quick", max_tokens: 1000 };
+    const urls = m.imgs || (m.img ? [m.img] : []), opts = { cache: false, tier: "default", max_tokens: 4000 };
     if (urls.length) opts.images = await Promise.all(urls.map((u) => fetch(u).then((r) => r.blob())));
     const v = await ai.json(mealPrompt(m.text, !!opts.images), opts);
     m.kcal = Math.round(num(v.kcal)); m.p = Math.round(num(v.eiweiss_g)); m.c = Math.round(num(v.kohlenhydrate_g)); m.f = Math.round(num(v.fett_g)); m.est = true;
@@ -442,7 +442,7 @@ async function estimateMeal(btn) {
   if (!text && !file) return toast("Beschreibe das Essen oder wähle Fotos.");
   btn.disabled = true; btn.textContent = "Die KI schätzt …";
   try {
-    const opts = { cache: false, tier: "quick", max_tokens: 1000 };
+    const opts = { cache: false, tier: "default", max_tokens: 4000 };
     if (file) { let okImg = false; try { okImg = !!(await ai.limits()).images; } catch (e) {} if (okImg) opts.images = await Promise.all(mealFiles.map(bigBlob)); else if (!text) throw { code: "noimg" }; }
     let v = await ai.json(mealPrompt(text, !!opts.images), opts);
     if (typeof v === "string") v = JSON.parse(v);
