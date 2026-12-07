@@ -927,6 +927,13 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
   navigator.serviceWorker.addEventListener("message", (e) => { const t = e.data && e.data.tab; if (TABS.some((x) => x[0] === t)) { tab = t; render(); } });
 }
+// Beim Öffnen der App alle eigenen Mitteilungen aus der Mitteilungszentrale entfernen
+function clearNotes() {
+  if (document.visibilityState !== "visible" || !("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.ready.then((reg) => reg.getNotifications ? reg.getNotifications() : []).then((list) => list.forEach((n) => n.close())).catch(() => {});
+  try { if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) {}
+}
+document.addEventListener("visibilitychange", clearNotes); addEventListener("pageshow", clearNotes); clearNotes();
 { const h = location.hash.slice(1); if (TABS.some((x) => x[0] === h)) { tab = h; render(); } }
 </script>
 </body>
