@@ -15,8 +15,10 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+// Immer Status 200: Fehler stehen im Feld "error". Fehlercodes wie 502 ersetzt die Infrastruktur vor Supabase
+// durch eigene Seiten ohne CORS-Kopfzeilen, und die App sieht dann nur "Anfrage fehlgeschlagen".
+const json = (body: unknown, _status = 200) =>
+  new Response(JSON.stringify(body), { status: 200, headers: { ...cors, "Content-Type": "application/json" } });
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });

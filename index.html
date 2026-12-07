@@ -337,6 +337,7 @@ function aiErr(e) {
     : c === "not_allowed" ? "Dieses Konto ist für die KI nicht freigegeben."
     : c === "no_key" || c === "no_email_set" || c === "not_deployed" ? "Die KI ist in Supabase noch nicht fertig eingerichtet."
     : c === "not_signed_in" ? "Bitte melde dich neu an."
+    : c === "ai_error" ? "Die KI hat die Anfrage abgelehnt." + (e.detail ? " Meldung: " + String(e.detail).slice(0, 160) : "")
     : c === "offline" ? "Keine Verbindung. Prüfe dein Internet."
     : "Das hat gerade nicht geklappt. Versuch es noch einmal." + (e && e.detail ? " (" + String(e.detail).slice(0, 120) + ")" : "");
 }
@@ -359,6 +360,7 @@ function makeAi() {
       const st = r.error.context && r.error.context.status;
       throw { code: st === 404 ? "not_deployed" : st === 401 ? "not_signed_in" : /fetch|network/i.test(String(r.error.message)) ? "offline" : "failed", detail: st ? "Status " + st : r.error.message };
     }
+    if (r.data && r.data.error) throw { code: r.data.error, detail: r.data.detail };
     const text = r.data && r.data.text || "";
     if (opts.onText) opts.onText({ text });
     return { text };
