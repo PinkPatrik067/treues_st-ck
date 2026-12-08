@@ -363,7 +363,7 @@ async function pushAction(what, btn) {
       localStorage.removeItem(PUSH_FLAG); toast("Mitteilungen sind ausgeschaltet.");
     } else if (what === "test") {
       const r = await pushCall({ action: "test" });
-      toast(r.sent ? "Testmitteilung ist unterwegs. Sperr kurz den Bildschirm." : "Kein Gerät angemeldet. Schalte die Mitteilungen aus und wieder ein.");
+      toast(r.sent ? "Testmitteilung ist unterwegs. Sperr kurz den Bildschirm." : r.fehler && r.fehler.length ? "Der Versand ist gescheitert. " + r.fehler[0] : "Kein Gerät angemeldet. Schalte die Mitteilungen aus und wieder ein.");
     }
   } catch (e) { toast(pushErr(e)); }
   if (tab === "profil") render();
@@ -556,7 +556,7 @@ function markPRs(name, sets) {
   });
 }
 const setCount = (w) => w.ex.reduce((a, e) => a + e.sets.filter((s) => !s.warm).length, 0);
-function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), 2600); }
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), msg.length > 80 ? 9000 : 2600); }
 function ask(text, yes) { $("#confirmText").textContent = text; $("#confirm").classList.add("on"); $("#confirmYes").onclick = () => { $("#confirm").classList.remove("on"); yes(); }; }
 $("#confirmNo").onclick = () => $("#confirm").classList.remove("on");
 function lastSets(name) {

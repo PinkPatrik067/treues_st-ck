@@ -39,7 +39,9 @@ async function vapid(): Promise<{ public_key: string; private_key: string }> {
   if (!again.data) throw new Error("push_config nicht lesbar. SQL-Einrichtung ausgeführt? Dienstschlüssel vorhanden: " + (serviceKey() ? "ja" : "nein"));
   return again.data;
 }
+let lastErrors: string[] = []; // Fehler des letzten Versands, für die Testmitteilung
 async function send(userId: string, payload: { title: string; body: string; tag: string; tab: string }): Promise<number> {
+  lastErrors = [];
   const v = await vapid();
   const subs = await db.from("push_subs").select("id,endpoint,p256dh,auth").eq("user_id", userId);
   let sent = 0;
@@ -53,6 +55,7 @@ async function send(userId: string, payload: { title: string; body: string; tag:
       const code = (e as { statusCode?: number }).statusCode;
       if (code === 404 || code === 410) await db.from("push_subs").delete().eq("id", s.id); // Gerät hat die Mitteilungen abgeschaltet
       else console.error("push fehlgeschlagen", code, String(e).slice(0, 200));
+      lastErrors.push(`Status ${code ?? "?"}: ${String((e as { body?: string }).body ?? e).slice(0, 160)}`);
     }
   }
   return sent;
@@ -174,7 +177,7 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true });
     }
     if (action === "unsubscribe") { await db.from("push_subs").delete().eq("user_id", user.id).eq("endpoint", String(body.endpoint ?? "")); return json({ ok: true }); }
-    if (action === "test") return json({ ok: true, sent: await send(user.id, { title: "Treues Stück", body: "Mitteilungen funktionieren.", tag: "test", tab: "profil" }) });
+    if (action === "test") { const sent = await send(user.id, { title: "Treues Stück", body: "Mitteilungen funktionieren.", tag: "test", tab: "profil" }); return json({ ok: true, sent, fehler: lastErrors }); }
     if (action === "rest") {
       const end = Number(body.end) || 0;
       if (!body.weiter) await db.from("push_rest").upsert({ user_id: user.id, end_ts: end });
