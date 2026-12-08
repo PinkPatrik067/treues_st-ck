@@ -473,13 +473,13 @@ function bigBlob(file) {
     img.onerror = no; img.src = url;
   });
 }
-const mealPrompt = (text, withImg) => "Schätze die Nährwerte dieser Mahlzeit" + (withImg ? " anhand der Fotos (alle zeigen dieselbe Mahlzeit, zähle nichts doppelt)" : "") + ". Beschreibung des Nutzers: \"" + (text || "keine") + "\". Antworte nur mit einem JSON-Objekt mit genau diesen Feldern: beschreibung (kurzer deutscher Text, was es ist und ungefähr wie viel), kcal, eiweiss_g, kohlenhydrate_g, fett_g (Zahlen für die gesamte gegessene Menge). Mengenangaben in der Beschreibung gehen vor dem, was auf dem Foto zu sehen ist: Steht dort zum Beispiel doppelt, 2x, 4x, die Hälfte oder dass das Foto nur einen Teil oder den Rest zeigt, dann rechne die Werte des Fotos entsprechend hoch oder herunter und nenne den Faktor in der beschreibung.";
+const mealPrompt = (text, withImg) => "Schätze die Nährwerte dieser Mahlzeit" + (withImg ? " anhand der Fotos (alle zeigen dieselbe Mahlzeit, zähle nichts doppelt)" : "") + ". Beschreibung des Nutzers: \"" + (text || "keine") + "\". Antworte nur mit einem JSON-Objekt mit genau diesen Feldern: beschreibung (kurzer deutscher Text, was es ist und ungefähr wie viel), kcal, eiweiss_g, kohlenhydrate_g, fett_g (Zahlen für die gesamte gegessene Menge). Mengenangaben in der Beschreibung gehen vor dem, was auf dem Foto zu sehen ist: Steht dort zum Beispiel doppelt, 2x, 4x, die Hälfte oder dass das Foto nur einen Teil oder den Rest zeigt, dann rechne die Werte des Fotos entsprechend hoch oder herunter und nenne den Faktor in der beschreibung. Schätze die Mengen realistisch und nicht zu knapp: Nutze Teller (meist etwa 26 cm), Besteck und Gläser im Bild als Größenmaßstab, zähle einzelne Stücke auf allen Tellern, und rechne bei gestapeltem oder verdecktem Essen mit dem, was darunter liegt. Nenne in der beschreibung die geschätzten Gramm je Bestandteil.";
 async function estimateSaved(id, btn) {
   if (!ai) return toast("Die KI ist in dieser Version noch nicht angeschlossen.");
   const m = S.meals.find((x) => x.id === id); if (!m) return;
   btn.disabled = true; btn.textContent = "Die KI schätzt …";
   try {
-    const urls = m.imgs || (m.img ? [m.img] : []), opts = { cache: false, tier: "default", max_tokens: 4000 };
+    const urls = m.imgs || (m.img ? [m.img] : []), opts = { cache: false, tier: "best", max_tokens: 4000 };
     if (urls.length) opts.images = await Promise.all(urls.map((u) => fetch(u).then((r) => r.blob())));
     const v = await ai.json(mealPrompt(m.text, !!opts.images), opts);
     m.kcal = Math.round(num(v.kcal)); m.p = Math.round(num(v.eiweiss_g)); m.c = Math.round(num(v.kohlenhydrate_g)); m.f = Math.round(num(v.fett_g)); m.est = true;
@@ -514,7 +514,7 @@ async function estimateMeal(btn) {
   if (!text && !file) return toast("Beschreibe das Essen oder wähle Fotos.");
   btn.disabled = true; btn.textContent = "Die KI schätzt …";
   try {
-    const opts = { cache: false, tier: "default", max_tokens: 4000 };
+    const opts = { cache: false, tier: "best", max_tokens: 4000 };
     if (file) { let okImg = false; try { okImg = !!(await ai.limits()).images; } catch (e) {} if (okImg) opts.images = await Promise.all(mealFiles.map(bigBlob)); else if (!text) throw { code: "noimg" }; }
     let v = await ai.json(mealPrompt(text, !!opts.images), opts);
     if (typeof v === "string") v = JSON.parse(v);
