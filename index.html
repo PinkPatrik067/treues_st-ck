@@ -631,7 +631,7 @@ const VIEWS = {
         <p class="small muted">Das sind Richtwerte für Muskelaufbau bei regelmäßigem Training. Steigt dein Gewicht über zwei bis drei Wochen nicht, erhöh die Kalorien um 150 bis 200. Bei gesundheitlichen Fragen sprich mit einem Arzt.</p>
       </form></div>
     <div class="card"><div class="row"><h3>Mitteilungen</h3><span class="pill ${pushOn() ? "on" : ""}">${pushOn() ? "eingeschaltet" : "aus"}</span></div>
-      <p class="small muted">${pushCan() ? "Pause vorbei, Essens-Erinnerung um 20 Uhr (nur wenn zum Tagesziel noch etwas fehlt) und dein KI-Überblick um 17 Uhr." : "Mitteilungen gehen nur, wenn du die App vom Home-Bildschirm öffnest."}</p>
+      <p class="small muted">${pushCan() ? "Pause vorbei, Essens-Erinnerung um 20 Uhr (nur wenn zum Tagesziel noch etwas fehlt) und dein KI-Überblick um 17:45 Uhr." : "Mitteilungen gehen nur, wenn du die App vom Home-Bildschirm öffnest."}</p>
       ${pushCan() ? (pushOn() ? `<div class="grid2"><button class="btn ghost" data-push="test">Testmitteilung</button><button class="btn ghost" data-push="off">Ausschalten</button></div>` : `<button class="btn" data-push="on">Mitteilungen einschalten</button>`) : ""}</div>
     <div class="card"><h3>Abschlussbild</h3><div class="row" style="flex-wrap:nowrap;justify-content:flex-start"><img class="thumb" src="${S.partyImg || "icons/icon-192.png"}" alt=""><p class="small muted">Dieses Bild fliegt nach jedem Training ein. Es liegt nur in deinem Konto und nicht im öffentlichen Code.</p></div>
       <label for="partyFile">Bild wählen<input id="partyFile" type="file" accept="image/*"></label></div>

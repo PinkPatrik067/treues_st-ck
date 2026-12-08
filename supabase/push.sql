@@ -38,13 +38,13 @@ alter table public.push_log enable row level security;
 grant all on public.push_subs, public.push_config, public.push_rest, public.push_log to service_role;
 grant select on public.app_state to service_role;
 
--- Zeitplan: jede volle Stunde prüft die Funktion, bei wem es 17 oder 20 Uhr ist.
+-- Zeitplan: alle 15 Minuten prüft die Funktion, bei wem eine Mitteilung fällig ist (17:45 und 20:00 Uhr Ortszeit).
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 select cron.unschedule(jobid) from cron.job where jobname = 'treues-stueck-stuendlich';
 select cron.schedule(
   'treues-stueck-stuendlich',
-  '0 * * * *',
+  '*/15 * * * *',
   $$ select net.http_post(
        url := 'https://kxsukevninvpyvkynxmy.supabase.co/functions/v1/push',
        headers := '{"Content-Type": "application/json"}'::jsonb,

@@ -1,5 +1,5 @@
 // Treues Stück: Mitteilungen (Web Push).
-// Aktionen: key, subscribe, unsubscribe, test, rest (alle nur angemeldet) und cron (stündlich vom Zeitplan).
+// Aktionen: key, subscribe, unsubscribe, test, rest (alle nur angemeldet) und cron (alle 15 Minuten vom Zeitplan).
 // Der geheime Push-Schlüssel wird beim ersten Aufruf hier erzeugt und liegt nur in der Tabelle push_config.
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -9,7 +9,9 @@ declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 const SB_URL = Deno.env.get("SUPABASE_URL") ?? "https://kxsukevninvpyvkynxmy.supabase.co";
 const SB_PUBLIC_KEY = "sb_publishable_qSY_N_ar6cGW2_TIF1NkPA_zT8UpGNJ"; // öffentlicher Schlüssel
 const APP_URL = "https://pinkpatrik067.github.io/treues_st-ck/";
-const ESSEN_UHR = 20, KI_UHR = 17; // Ortszeit des Nutzers
+// Uhrzeiten in Ortszeit des Nutzers, als Minuten seit Mitternacht. Der Zeitplan ruft alle 15 Minuten auf.
+const ESSEN_ZEIT = 20 * 60, KI_ZEIT = 17 * 60 + 45;
+const faellig = (jetzt: number, ziel: number) => jetzt >= ziel && jetzt < ziel + 60; // eine Stunde Spielraum, falls ein Aufruf ausfällt
 const STANDARD_ZIELE = { kcal: 3000, p: 130 };
 
 function serviceKey(): string {
@@ -63,17 +65,18 @@ async function load(userId: string): Promise<{ core: Core; meals: Meal[] }> {
   const r = await db.from("app_state").select("core,meals").eq("user_id", userId).maybeSingle();
   return { core: (r.data?.core ?? {}) as Core, meals: (r.data?.meals ?? []) as Meal[] };
 }
-function localNow(tz: string): { day: string; hour: number } {
+function localNow(tz: string): { day: string; hour: number; min: number } {
   let parts: Intl.DateTimeFormatPart[];
-  try { parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date()); }
+  try { parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()); }
   catch (_e) { return localNow("America/New_York"); }
   const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return { day: `${g("year")}-${g("month")}-${g("day")}`, hour: Number(g("hour")) % 24 };
+  const hour = Number(g("hour")) % 24;
+  return { day: `${g("year")}-${g("month")}-${g("day")}`, hour, min: hour * 60 + Number(g("minute")) };
 }
 const dayOf = (ms: number, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
 const volume = (w: { ex: { sets: { w?: unknown; r?: unknown; warm?: boolean }[] }[] }) => w.ex.reduce((a, e) => a + e.sets.reduce((b, s) => b + (s.warm ? 0 : num(s.w) * num(s.r)), 0), 0);
 
-// ---------- Essens-Erinnerung um 20 Uhr ----------
+// ---------- Essens-Erinnerung um 20:00 Uhr ----------
 function mealMessage(core: Core, meals: Meal[], day: string): { title: string; body: string } | null {
   const goal = { kcal: num(core.goals?.kcal) || STANDARD_ZIELE.kcal, p: num(core.goals?.p) || STANDARD_ZIELE.p };
   const today = meals.filter((m) => m.date === day);
@@ -91,7 +94,7 @@ function mealMessage(core: Core, meals: Meal[], day: string): { title: string; b
   return { title: "Fast geschafft", body: `Dir fehlen noch ${miss}. Ein Snack reicht, zum Beispiel Quark, Eier oder ein Shake.${tail}` };
 }
 
-// ---------- KI-Überblick um 17 Uhr ----------
+// ---------- KI-Überblick um 17:45 Uhr ----------
 async function kiMessage(userId: string, core: Core, meals: Meal[], day: string, tz: string): Promise<{ title: string; body: string }> {
   const weekAgo = Date.now() - 7 * 864e5, U = core.unit || "lbs";
   const ws = (core.workouts ?? []).filter((w) => w.start >= weekAgo).sort((a, b) => a.start - b.start);
@@ -133,8 +136,8 @@ async function cron() {
   for (const s of subs.data ?? []) users.set(s.user_id, s.tz || "America/New_York");
   for (const [userId, tz] of users) {
     const now = localNow(tz);
-    if (now.hour === ESSEN_UHR) await once(userId, "essen", now.day, async () => { const d = await load(userId), m = mealMessage(d.core, d.meals, now.day); if (m) await send(userId, { ...m, tag: "essen", tab: "essen" }); });
-    if (now.hour === KI_UHR) await once(userId, "ki", now.day, async () => { const d = await load(userId), m = await kiMessage(userId, d.core, d.meals, now.day, tz); await send(userId, { ...m, tag: "ki", tab: "ki" }); });
+    if (faellig(now.min, ESSEN_ZEIT)) await once(userId, "essen", now.day, async () => { const d = await load(userId), m = mealMessage(d.core, d.meals, now.day); if (m) await send(userId, { ...m, tag: "essen", tab: "essen" }); });
+    if (faellig(now.min, KI_ZEIT)) await once(userId, "ki", now.day, async () => { const d = await load(userId), m = await kiMessage(userId, d.core, d.meals, now.day, tz); await send(userId, { ...m, tag: "ki", tab: "ki" }); });
   }
   return users.size;
 }
