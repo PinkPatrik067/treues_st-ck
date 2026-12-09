@@ -394,6 +394,18 @@ function aiErr(e) {
 // Die KI läuft über die Supabase-Funktion "ki". Der geheime Schlüssel liegt nur dort.
 const blobB64 = (blob) => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.onerror = no; fr.readAsDataURL(blob); });
 function makeAi() {
+  const raw = async (body) => {
+    let r;
+    try { r = await sb.functions.invoke("ki", { body }); } catch (e) { throw { code: "offline" }; }
+    if (r.error) {
+      let info = null; try { info = await r.error.context.json(); } catch (e) {}
+      if (info && info.error) throw { code: info.error, detail: info.detail };
+      const st = r.error.context && r.error.context.status;
+      throw { code: st === 404 ? "not_deployed" : st === 401 ? "not_signed_in" : /fetch|network/i.test(String(r.error.message)) ? "offline" : "failed", detail: st ? "Status " + st : r.error.message };
+    }
+    if (r.data && r.data.error) throw { code: r.data.error, detail: r.data.detail };
+    return r.data || {};
+  };
   const call = async (input, opts) => {
     opts = opts || {};
     let messages = typeof input === "string" ? [{ role: "user", content: input }] : input.map((m) => ({ role: m.role, content: m.content }));
@@ -402,19 +414,12 @@ function makeAi() {
       const last = messages[messages.length - 1];
       messages = messages.slice(0, -1).concat({ role: "user", content: blocks.concat({ type: "text", text: last.content }) });
     }
-    let r;
-    try { r = await sb.functions.invoke("ki", { body: { messages, tier: opts.tier || "default", max_tokens: opts.max_tokens || (opts.tier === "quick" ? 1000 : 3000) } }); } catch (e) { throw { code: "offline" }; }
-    if (r.error) {
-      let info = null; try { info = await r.error.context.json(); } catch (e) {}
-      if (info && info.error) throw { code: info.error, detail: info.detail };
-      const st = r.error.context && r.error.context.status;
-      throw { code: st === 404 ? "not_deployed" : st === 401 ? "not_signed_in" : /fetch|network/i.test(String(r.error.message)) ? "offline" : "failed", detail: st ? "Status " + st : r.error.message };
-    }
-    if (r.data && r.data.error) throw { code: r.data.error, detail: r.data.detail };
-    const text = r.data && r.data.text || "";
+    const data = await raw({ messages, tier: opts.tier || "default", max_tokens: opts.max_tokens || (opts.tier === "quick" ? 1000 : 3000) });
+    const text = data.text || "";
     if (opts.onText) opts.onText({ text });
-    return { text, model: r.data && r.data.model || "" };
+    return { text, model: data.model || "" };
   };
+  call.raw = raw;
   call.json = async (input, opts) => { const res = await call(input, opts), t = res.text, m = /\{[\s\S]*\}/.exec(t); if (!m) throw { code: "failed", detail: "keine Zahlen in der Antwort" }; const v = JSON.parse(m[0]); if (opts && opts.withModel) v._model = res.model; return v; };
   call.limits = async () => ({ images: true });
   return call;
@@ -453,19 +458,119 @@ async function runAi(kind) {
   } catch (e) { aiOut[key] = aiErr(e); }
   aiBusy = ""; if (tab === "ki") render();
 }
-async function runChat(q) {
+/* ---------- Coach als Agent: schlägt Daten selbst nach und macht Vorschläge, die du bestätigst ---------- */
+const COACH_TOOLS = [
+  { name: "uebersicht", description: "Überblick über alle Daten: Anzahl und Zeitraum der Trainings, die Pläne A-, B- und C-Day mit Übungen und Zielbereichen, alle jemals trainierten Übungen mit Häufigkeit und letztem Datum, Tagesziele, Coach-Zielgewichte. Zuerst aufrufen, wenn unklar ist, welche Daten es gibt.", input_schema: { type: "object", properties: {} } },
+  { name: "uebung_verlauf", description: "Alle Einheiten einer Übung mit Datum und allen Sätzen (Gewicht x Wiederholungen, W = Aufwärmsatz), neueste zuerst, plus Rekorde. Für Fragen zu Fortschritt oder Stagnation einer Übung.", input_schema: { type: "object", properties: { name: { type: "string", description: "Name der Übung oder ein Teil davon, z. B. Bankdrücken" }, limit: { type: "integer", description: "Höchstzahl Einheiten, Standard 12" } }, required: ["name"] } },
+  { name: "trainings", description: "Liste der Krafttrainings in einem Zeitraum mit Datum, Plan, Dauer, bewegtem Gewicht und Übungen.", input_schema: { type: "object", properties: { von: { type: "string", description: "JJJJ-MM-TT, Standard: vor 30 Tagen" }, bis: { type: "string", description: "JJJJ-MM-TT, Standard: heute" } } } },
+  { name: "essen", description: "Essen pro Tag in einem Zeitraum: Summen für kcal, Eiweiß, Kohlenhydrate, Fett, die eingetragenen Mahlzeiten und die abgehakten Supplements, dazu die Tagesziele.", input_schema: { type: "object", properties: { von: { type: "string", description: "JJJJ-MM-TT, Standard: vor 14 Tagen" }, bis: { type: "string", description: "JJJJ-MM-TT, Standard: heute" } } } },
+  { name: "aktivitaeten", description: "Andere sportliche Aktivitäten (Tennis, Golf, Laufen usw.) in einem Zeitraum mit Datum und Dauer.", input_schema: { type: "object", properties: { von: { type: "string" }, bis: { type: "string" } } } },
+  { name: "rekorde", description: "Bestwerte je Übung: schwerstes Gewicht, bester Satz und geschätztes 1RM.", input_schema: { type: "object", properties: {} } },
+  { name: "vorschlag_tagesziele", description: "Schlägt neue Tagesziele für Kalorien und Eiweiß vor. Der Nutzer sieht den Vorschlag als Karte und entscheidet selbst. Nur nutzen, wenn die Daten es klar begründen.", input_schema: { type: "object", properties: { kcal: { type: "integer" }, eiweiss_g: { type: "integer" }, begruendung: { type: "string", description: "ein bis zwei Sätze" } }, required: ["kcal", "eiweiss_g", "begruendung"] } },
+  { name: "vorschlag_zielgewicht", description: "Schlägt für eine Übung ein Zielgewicht und Wiederholungen für die nächste Einheit vor. Der Nutzer sieht den Vorschlag als Karte und entscheidet selbst. Das Ziel erscheint dann beim Training unter der Übung.", input_schema: { type: "object", properties: { uebung: { type: "string", description: "genauer Name der Übung wie in den Daten" }, gewicht: { type: "number" }, wiederholungen: { type: "integer" }, begruendung: { type: "string", description: "ein bis zwei Sätze" } }, required: ["uebung", "gewicht", "begruendung"] } }
+];
+const TOOL_LABEL = { uebersicht: "Überblick", uebung_verlauf: "Verlauf", trainings: "Trainings", essen: "Essen", aktivitaeten: "Aktivitäten", rekorde: "Rekorde", vorschlag_tagesziele: "Vorschlag Tagesziele", vorschlag_zielgewicht: "Vorschlag Zielgewicht" };
+const setTxt = (s) => (s.warm ? "W " : "") + (num(s.w) ? s.w + "x" : "") + (s.r || 0);
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return isoDay(d); };
+const allExercises = () => { const m = new Map(); S.workouts.forEach((w) => w.ex.forEach((e) => { const o = m.get(e.n) || { n: 0, last: 0 }; o.n++; o.last = Math.max(o.last, w.start); m.set(e.n, o); })); return m; };
+function findExercise(q) {
+  const k = norm(q), names = [...allExercises().keys()].concat(ROUTINES.flatMap((r) => r.ex.map((e) => e.n)));
+  return names.find((n) => norm(n) === k) || names.find((n) => norm(n).includes(k)) || names.find((n) => k.includes(norm(n))) || null;
+}
+let coachProps = [];
+function runTool(name, a) {
+  if (name === "uebersicht") {
+    const ws = S.workouts.slice().sort((x, y) => x.start - y.start), ex = allExercises();
+    return [
+      "Heute: " + isoDay(new Date()) + ". Gewichte in " + U() + ".",
+      "Krafttrainings: " + ws.length + (ws.length ? " von " + isoDay(ws[0].start) + " bis " + isoDay(ws[ws.length - 1].start) : ""),
+      "Tagesziele: " + goals().kcal + " kcal, " + goals().p + " g Eiweiß" + (S.goals && S.goals.w ? ". Körpergewicht " + S.goals.w + " " + (S.goals.wu || "kg") + ", Größe " + S.goals.h + " cm, Alter " + S.goals.age : ""),
+      "PLÄNE:", ...ROUTINES.map((r) => r.name + ": " + r.ex.map((e) => e.n + " " + e.sets + "x" + (e.reps || "-")).join("; ")),
+      "ÜBUNGEN im Verlauf (Anzahl Einheiten, zuletzt):", ...[...ex].map(([n, o]) => n + ": " + o.n + ", " + isoDay(o.last)),
+      "COACH-ZIELGEWICHTE:", ...Object.values(S.targets || {}).map((t) => t.n + ": " + t.w + " " + U() + (t.r ? " x " + t.r : "") + " (gesetzt " + t.date + ")"),
+      "Supplements laut Liste: " + SUPPS.join(", ")
+    ].join("\n");
+  }
+  if (name === "uebung_verlauf") {
+    const n = findExercise(a.name || ""); if (!n) return "Keine Übung gefunden für \"" + a.name + "\". Vorhanden: " + [...allExercises().keys()].join(", ");
+    const rows = []; S.workouts.slice().sort((x, y) => y.start - x.start).forEach((w) => w.ex.forEach((e) => { if (norm(e.n) === norm(n)) rows.push(isoDay(w.start) + " (" + w.name + "): " + e.sets.map(setTxt).join(", ")); }));
+    const r = recBase(n), tg = (S.targets || {})[norm(n)];
+    return n + ", " + rows.length + " Einheiten, neueste zuerst. Gewichte in " + U() + ".\n" + rows.slice(0, Math.min(40, a.limit || 12)).join("\n") + "\nRekorde: schwerstes Gewicht " + r.w + ", bester Satz " + (r.volSet ? setTxt(r.volSet) : "-") + ", geschätztes 1RM " + Math.round(r.rm) + (tg ? "\nAktuelles Coach-Ziel: " + tg.w + (tg.r ? " x " + tg.r : "") : "");
+  }
+  if (name === "trainings") {
+    const von = a.von || daysAgo(30), bis = a.bis || isoDay(new Date());
+    const ws = S.workouts.filter((w) => isoDay(w.start) >= von && isoDay(w.start) <= bis).sort((x, y) => x.start - y.start);
+    return "Trainings " + von + " bis " + bis + ": " + ws.length + "\n" + ws.slice(-40).map((w) => isoDay(w.start) + " " + w.name + ", " + Math.round(w.dur / 60) + " Min, " + Math.round(volume(w)) + " " + U() + (w.prs && w.prs.length ? ", " + w.prs.length + " Rekorde" : "") + ": " + w.ex.map((e) => e.n + " " + e.sets.map(setTxt).join("/")).join("; ")).join("\n");
+  }
+  if (name === "essen") {
+    const von = a.von || daysAgo(14), bis = a.bis || isoDay(new Date()), by = {};
+    S.meals.filter((m) => m.date >= von && m.date <= bis).forEach((m) => { (by[m.date] = by[m.date] || []).push(m); });
+    const days = [...new Set(Object.keys(by).concat(Object.keys(S.supps || {}).filter((d) => d >= von && d <= bis)))].sort();
+    const sum = (ms, k) => Math.round(ms.reduce((q, m) => q + num(m[k]), 0));
+    return "Tagesziele: " + goals().kcal + " kcal, " + goals().p + " g Eiweiß. Tage mit Einträgen " + von + " bis " + bis + ": " + days.length + "\n" + days.map((d) => { const ms = by[d] || []; return d + ": " + sum(ms, "kcal") + " kcal, " + sum(ms, "p") + " g Eiweiß, " + sum(ms, "c") + " g KH, " + sum(ms, "f") + " g Fett" + (ms.some((m) => !num(m.kcal)) ? " (einige Mahlzeiten ohne Werte)" : "") + ". Mahlzeiten: " + (ms.map((m) => m.text).join(" | ") || "keine") + ". Supplements: " + (((S.supps || {})[d] || []).join(", ") || "keine"); }).join("\n");
+  }
+  if (name === "aktivitaeten") {
+    const von = a.von || daysAgo(30), bis = a.bis || isoDay(new Date()), as = S.activities.filter((x) => x.date >= von && x.date <= bis).sort((x, y) => x.date < y.date ? -1 : 1);
+    return "Aktivitäten " + von + " bis " + bis + ": " + as.length + "\n" + as.map((x) => x.date + " " + x.sport + " " + x.min + " Min" + (x.note ? " (" + x.note + ")" : "")).join("\n");
+  }
+  if (name === "rekorde") return "Gewichte in " + U() + ".\n" + [...allExercises().keys()].sort().map((n) => { const r = recBase(n); return n + ": schwerstes " + r.w + ", bester Satz " + (r.volSet ? setTxt(r.volSet) : "-") + ", 1RM ca. " + Math.round(r.rm) + (r.w ? "" : ", meiste Wdh. " + r.reps); }).join("\n");
+  if (name === "vorschlag_tagesziele") {
+    const k = Math.round(num(a.kcal)), p = Math.round(num(a.eiweiss_g));
+    if (k < 1800 || k > 6000 || p < 50 || p > 300) return "Abgelehnt: Werte außerhalb des sinnvollen Bereichs (1800 bis 6000 kcal, 50 bis 300 g Eiweiß).";
+    coachProps.push({ role: "proposal", kind: "ziele", kcal: k, p, why: String(a.begruendung || "").slice(0, 300), state: "offen" });
+    return "Der Vorschlag wird dem Nutzer als Karte angezeigt. Er ist noch nicht übernommen, der Nutzer entscheidet selbst.";
+  }
+  if (name === "vorschlag_zielgewicht") {
+    const n = findExercise(a.uebung || ""), w = num(a.gewicht); if (!n) return "Abgelehnt: Übung nicht gefunden.";
+    if (w <= 0 || w > 1000) return "Abgelehnt: Gewicht unplausibel.";
+    coachProps.push({ role: "proposal", kind: "gewicht", n, w, r: Math.round(num(a.wiederholungen)) || 0, why: String(a.begruendung || "").slice(0, 300), state: "offen" });
+    return "Der Vorschlag wird dem Nutzer als Karte angezeigt. Er ist noch nicht übernommen, der Nutzer entscheidet selbst.";
+  }
+  return "Unbekanntes Werkzeug.";
+}
+const coachSystem = () => "Du bist der persönliche Kraft- und Ernährungscoach in der App Treues Stück. Der Nutzer macht Krafttraining nach den Plänen A-, B- und C-Day und will Muskeln aufbauen." + (S.goals && num(S.goals.age) && num(S.goals.age) < 18 ? " Er ist " + S.goals.age + " Jahre alt und noch im Wachstum: empfiehl vernünftige, altersgerechte Steigerungen, saubere Technik und genug Essen und Schlaf." : "") +
+  " Arbeite wie ein Agent: Schlage die nötigen Daten mit den Werkzeugen nach, bevor du etwas behauptest, und nenne konkrete Zahlen und Daten aus den Ergebnissen. Rate nicht. Wenn Daten fehlen, sag das in einem Satz." +
+  " Antworte auf Deutsch, direkt und in einfachen Worten, als reiner Text ohne Markdown-Zeichen und ohne Sternchen, höchstens 160 Wörter, außer der Nutzer will mehr." +
+  " Vorschläge für Tagesziele oder Zielgewichte machst du nur über die Vorschlag-Werkzeuge, höchstens zwei pro Antwort, und nur wenn die Daten sie stützen. Behaupte nie, etwas sei geändert: Der Nutzer bestätigt jeden Vorschlag selbst. Steigere Gewichte in kleinen Schritten." +
+  " Gesundheit geht vor: keine Crash-Diäten, keine Kalorienziele unter dem Bedarf, keine Empfehlungen zu Medikamenten oder leistungssteigernden Mitteln. Bei Schmerzen oder Verletzungen verweise an Trainer oder Arzt. Heute ist " + isoDay(new Date()) + ".";
+async function coachAsk(q) {
   if (!ai) return toast("Die KI ist in dieser Version noch nicht angeschlossen.");
   if (aiBusy) return;
-  chatLog.push({ role: "user", content: q }); chatLog.push({ role: "assistant", content: "…" });
-  aiBusy = "chat"; render();
-  const msgs = chatLog.slice(0, -1).map((m, i) => i === 0 ? { role: "user", content: AI_RULES + " Antworte kurz, höchstens 120 Wörter, außer es wird mehr verlangt.\n\nDATEN der letzten 30 Tage:\n" + dataText(30) + "\n\nFRAGE: " + m.content } : m);
-  const last = chatLog[chatLog.length - 1];
+  const hist = [];
+  chatLog.filter((m) => m.role === "user" || m.role === "assistant").slice(-8).forEach((m) => { const last = hist[hist.length - 1]; if (last && last.role === m.role) last.content += "\n" + m.content; else hist.push({ role: m.role, content: m.content }); });
+  while (hist.length && hist[0].role !== "user") hist.shift();
+  if (hist.length && hist[hist.length - 1].role === "user") hist.pop();
+  const msgs = hist.concat({ role: "user", content: q }), out = { role: "assistant", content: "Der Coach denkt nach …", steps: [] };
+  chatLog.push({ role: "user", content: q }); chatLog.push(out); coachProps = [];
+  aiBusy = "chat"; render(); $("#view").scrollTop = $("#view").scrollHeight;
+  const show = (t) => { out.content = t; const el = document.getElementById("chat-last"); if (el) el.textContent = t; };
   try {
-    const r = await ai(msgs, { cache: false, tier: "default", onText: (t) => { last.content = t.text || "…"; const el = document.getElementById("chat-last"); if (el) el.textContent = last.content; } });
-    last.content = r.text;
+    let done = false;
+    for (let i = 0; i < 8 && !done; i++) {
+      const d = await ai.raw({ messages: msgs, system: coachSystem(), tools: COACH_TOOLS, tier: "default", max_tokens: 4000 });
+      const blocks = Array.isArray(d.content) ? d.content : null;
+      const text = blocks ? blocks.filter((b) => b.type === "text").map((b) => b.text).join("").trim() : String(d.text || "").trim();
+      const uses = blocks ? blocks.filter((b) => b.type === "tool_use") : [];
+      if (!blocks) { show((text || "Keine Antwort.") + "\n\n(Hinweis: Der Coach hat noch keinen Datenzugriff. Die Funktion ki in Supabase muss aktualisiert werden.)"); done = true; break; }
+      if (d.stop_reason !== "tool_use" || !uses.length) { show(text || "Ich habe dazu keine Antwort gefunden. Frag noch einmal etwas genauer."); done = true; break; }
+      msgs.push({ role: "assistant", content: blocks });
+      msgs.push({ role: "user", content: uses.map((u) => { let res; try { res = runTool(u.name, u.input || {}); } catch (e) { res = "Fehler: " + (e && e.message || e); } out.steps.push((TOOL_LABEL[u.name] || u.name) + (u.input && (u.input.name || u.input.uebung) ? " " + (u.input.name || u.input.uebung) : "")); return { type: "tool_result", tool_use_id: u.id, content: String(res).slice(0, 7000) }; }) });
+      show("Der Coach schaut nach: " + out.steps.join(", ") + " …");
+    }
+    if (!done) show("Ich habe viele Daten angesehen, bin aber nicht fertig geworden. Frag noch einmal etwas enger.");
+    coachProps.forEach((p) => chatLog.push(p));
   } catch (e) { chatLog.pop(); chatLog.pop(); toast(aiErr(e)); }
-  aiBusy = ""; if (tab === "ki") { render(); const box = $("#view"); box.scrollTop = box.scrollHeight; }
+  coachProps = []; aiBusy = ""; if (tab === "ki") { render(); $("#view").scrollTop = $("#view").scrollHeight; }
 }
+function decideProposal(i, ok) {
+  const p = chatLog[i]; if (!p || p.role !== "proposal" || p.state !== "offen") return;
+  p.state = ok ? "ok" : "nein";
+  if (ok && p.kind === "ziele") { S.goals = Object.assign({}, S.goals, { kcal: p.kcal, p: p.p }); save(); toast("Tagesziele übernommen."); }
+  if (ok && p.kind === "gewicht") { S.targets = S.targets || {}; S.targets[norm(p.n)] = { n: p.n, w: p.w, r: p.r, date: isoDay(new Date()) }; save(); toast("Zielgewicht übernommen. Es steht beim nächsten Training unter der Übung."); }
+  const top = $("#view").scrollTop; render(); $("#view").scrollTop = top;
+}
+const proposalHtml = (p, i) => `<div class="prbox"><strong>${p.kind === "ziele" ? "Vorschlag: neue Tagesziele" : "Vorschlag: Zielgewicht"}</strong><p>${p.kind === "ziele" ? fmt(p.kcal) + " kcal und " + p.p + " g Eiweiß pro Tag (bisher " + fmt(goals().kcal) + " kcal, " + goals().p + " g)" : esc(p.n) + ": " + String(p.w).replace(".", ",") + " " + U() + (p.r ? " × " + p.r : "")}</p><p class="small muted">${esc(p.why)}</p>${p.state === "offen" ? `<div class="grid2"><button class="btn ghost" data-prop-no="${i}">Ablehnen</button><button class="btn" data-prop-ok="${i}">Übernehmen</button></div>` : `<span class="small muted">${p.state === "ok" ? "Übernommen" : "Abgelehnt"}</span>`}</div>`;
+
 function bigBlob(file) {
   return new Promise((ok, no) => {
     const img = new Image(), url = URL.createObjectURL(file);
@@ -674,9 +779,10 @@ const VIEWS = {
       <div class="stat"><b>${fmt(as.reduce((a, x) => a + num(x.min), 0))}</b><span>Min. anderer Sport</span></div><div class="stat"><b>${ms.length ? fmt(k) : "–"}</b><span>kcal pro Tag</span></div><div class="stat"><b>${ms.length ? fmt(p) : "–"}</b><span>g Eiweiß pro Tag</span></div></div>
     ${aiReady && !ai ? `<p class="small muted">Die KI wird im nächsten Schritt angeschlossen. Die Zahlen oben rechnet die App schon jetzt selbst.</p>` : ""}
     <div class="card"><h3>Einschätzung</h3>${aiOut[kiRange] ? `<p class="aitext" id="ai-${kiRange}">${esc(aiOut[kiRange])}</p>` : `<p class="small muted">Die KI fasst Training, Belastung und Essen für ${RANGE[kiRange][1]} zusammen.</p>`}<button class="btn wide" data-ai="overview" ${aiBusy ? "disabled" : ""}>${aiOut[kiRange] ? "Neu schreiben" : "Einschätzung schreiben"}</button></div>
-    <div class="card"><h3>Coach</h3>${aiOut.coach ? `<p class="aitext" id="ai-coach">${esc(aiOut.coach)}</p>` : `<p class="small muted">Feedback wie von einem Fitnesscoach: was gut läuft, was auffällt und drei Tipps für die nächste Woche.</p>`}<button class="btn wide" data-ai="coach" ${aiBusy ? "disabled" : ""}>${aiOut.coach ? "Neues Feedback" : "Feedback holen"}</button></div>
-    <div class="card"><h3>Chat</h3>${chatLog.length ? chatLog.map((m, i) => `<p class="aitext bubble ${m.role === "user" ? "me" : ""}" ${i === chatLog.length - 1 && m.role !== "user" ? 'id="chat-last"' : ""}>${esc(m.content)}</p>`).join("") : `<p class="small muted">Stell Fragen zu deinem Training und Essen, zum Beispiel: Warum stagniert mein Bankdrücken?</p>`}
-      <form id="chatForm" style="display:flex;gap:8px"><input id="chatIn" type="text" maxlength="400" placeholder="Frage an die KI" aria-label="Frage an die KI" ${aiBusy ? "disabled" : ""}><button class="btn" ${aiBusy ? "disabled" : ""}>Senden</button></form></div>`;
+    <div class="card"><h3>Coach</h3>
+      ${chatLog.length ? chatLog.map((m, i) => m.role === "proposal" ? proposalHtml(m, i) : `<p class="aitext bubble ${m.role === "user" ? "me" : ""}" ${i === chatLog.length - 1 && m.role === "assistant" ? 'id="chat-last"' : ""}>${esc(m.content)}</p>${m.role === "assistant" && m.steps && m.steps.length && !(aiBusy && i === chatLog.length - 1) ? `<p class="small muted">Nachgeschlagen: ${esc(m.steps.join(", "))}</p>` : ""}`).join("") : `<p class="small muted">Dein Coach sieht deinen ganzen Trainings- und Essensverlauf und schlägt selbst nach, was er für die Antwort braucht. Vorschläge für Tagesziele oder Zielgewichte bestätigst du selbst.</p>
+      <div style="display:flex;flex-direction:column;gap:8px">${["Gib mir Feedback zu den letzten zwei Wochen.", "Wo stagniere ich gerade, und woran liegt es?", "Welche Gewichte soll ich beim nächsten A-Day nehmen?"].map((q) => `<button class="btn ghost" data-coach-q="${esc(q)}" ${aiBusy ? "disabled" : ""}>${esc(q)}</button>`).join("")}</div>`}
+      <form id="chatForm" style="display:flex;gap:8px"><input id="chatIn" type="text" maxlength="400" placeholder="Frag deinen Coach" aria-label="Frage an den Coach" ${aiBusy ? "disabled" : ""}><button class="btn" ${aiBusy ? "disabled" : ""}>Senden</button></form></div>`;
   }
 };
 
@@ -694,6 +800,9 @@ $("#view").addEventListener("click", (e) => {
   else if (d.supp) { S.supps = S.supps || {}; const list = S.supps[foodDay] || []; S.supps[foodDay] = list.includes(d.supp) ? list.filter((n) => n !== d.supp) : list.concat(d.supp); if (!S.supps[foodDay].length) delete S.supps[foodDay]; save(); const top = $("#view").scrollTop; render(); $("#view").scrollTop = top; }
   else if (d.ai) runAi(d.ai);
   else if ("est" in d) estimateMeal(t);
+  else if (d.coachQ) coachAsk(d.coachQ);
+  else if (d.propOk) decideProposal(Number(d.propOk), true);
+  else if (d.propNo) decideProposal(Number(d.propNo), false);
   else if (d.push) pushAction(d.push, t);
   else if ("goalCalc" in d) {
     const w = num($("#gW").value) * ($("#gU").value === "lbs" ? 0.4536 : 1), h = num($("#gH").value), a = num($("#gA").value);
@@ -720,7 +829,7 @@ $("#view").addEventListener("submit", (e) => {
     S.goals = { kcal: Math.round(num($("#gK").value)), p: Math.round(num($("#gP").value)), w: $("#gW").value, wu: $("#gU").value, h: $("#gH").value, age: $("#gA").value };
     save(); render(); toast("Ziele gespeichert: " + S.goals.kcal + " kcal, " + S.goals.p + " g Eiweiß.");
   }
-  if (e.target.id === "chatForm") { const q = $("#chatIn").value.trim(); if (q) runChat(q); }
+  if (e.target.id === "chatForm") { const q = $("#chatIn").value.trim(); if (q) coachAsk(q); }
   if (e.target.id === "mealForm") {
     const meal = { id: uid(), date: foodDay, text: $("#mText").value.trim(), kcal: $("#mK").value, p: $("#mP").value, c: $("#mC").value, f: $("#mF").value };
     const done = () => { S.meals.push(meal); save(); mealOpen = false; mealFiles = []; render(); };
@@ -811,7 +920,7 @@ function openWorkout() { $("#wName").textContent = S.active.name; drawWorkout();
 function drawWorkout() {
   $("#wBody").innerHTML = S.active.ex.map((e, ei) => {
     const prev = lastSets(e.n), prs = markPRs(e.n, e.sets); let n = 0;
-    return `<div class="card ex"><h3>${esc(e.n)}</h3>${e.note ? `<p class="small muted">${esc(e.note)}</p>` : ""}<p class="small muted">${e.reps ? "Ziel: " + e.reps + " Wdh. · " : ""}${e.rest ? "Pause " + clock(e.rest) : "ohne Pausentimer"}</p>
+    return `<div class="card ex"><h3>${esc(e.n)}</h3>${e.note ? `<p class="small muted">${esc(e.note)}</p>` : ""}${(S.targets || {})[norm(e.n)] ? `<p class="small" style="color:var(--accent);font-weight:600">Ziel vom Coach: ${String(S.targets[norm(e.n)].w).replace(".", ",")} ${U()}${S.targets[norm(e.n)].r ? " × " + S.targets[norm(e.n)].r : ""}</p>` : ""}<p class="small muted">${e.reps ? "Ziel: " + e.reps + " Wdh. · " : ""}${e.rest ? "Pause " + clock(e.rest) : "ohne Pausentimer"}</p>
     <div class="sets"><span class="hd">Satz</span><span class="hd">Vorher</span><span class="hd">${U()}</span><span class="hd">Wdh.</span><span class="hd"></span>
     ${e.sets.map((s, si) => { const p = prev[si]; if (!s.warm) n++; return `<span class="no ${s.warm ? "warm" : ""}" title="${s.warm ? "Aufwärmsatz" : ""}">${s.warm ? "W" : n}</span><span class="prev">${p && (p.w || p.r) ? fmtSet(p) : "–"}</span>
       <input aria-label="Gewicht" inputmode="decimal" data-f="w" data-e="${ei}" data-s="${si}" value="${esc(s.w)}" placeholder="${p ? esc(p.w) : ""}">

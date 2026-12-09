@@ -39,13 +39,17 @@ Deno.serve(async (req: Request) => {
 
     // 2. Anfrage begrenzen, damit nichts aus dem Ruder läuft.
     const body = await req.json();
-    const messages = Array.isArray(body.messages) ? body.messages.slice(-24) : [];
+    const messages = Array.isArray(body.messages) ? body.messages : [];
     if (!messages.length) return json({ error: "empty" }, 400);
+    if (messages.length > 60) return json({ error: "too_long" }, 400);
     const model = MODELS[body.tier] ?? MODELS.default;
     const max_tokens = Math.max(300, Math.min(Number(body.max_tokens) || 1500, 4000));
     // Das schnelle Modell denkt sonst erst nach und verbraucht dabei die erlaubte Antwortlänge.
     const request: Record<string, unknown> = { model, max_tokens, messages };
     if (body.tier === "quick") request.thinking = { type: "disabled" };
+    // Für den Coach: Rollenbeschreibung und Werkzeuge, die die App selbst ausführt
+    if (typeof body.system === "string" && body.system) request.system = body.system.slice(0, 6000);
+    if (Array.isArray(body.tools) && body.tools.length) request.tools = body.tools.slice(0, 12);
 
     // 3. Claude fragen.
     const r = await fetch("https://api.anthropic.com/v1/messages", {
@@ -56,8 +60,8 @@ Deno.serve(async (req: Request) => {
     const d = await r.json();
     if (!r.ok) return json({ error: r.status === 429 ? "rate_limited" : "ai_error", detail: d?.error?.message ?? "" }, 502);
     const text = (d.content ?? []).filter((b: { type: string }) => b.type === "text").map((b: { text: string }) => b.text).join("");
-    if (!text) return json({ error: "empty_answer", detail: String(d.stop_reason ?? "") });
-    return json({ text, model });
+    if (!text && d.stop_reason !== "tool_use") return json({ error: "empty_answer", detail: String(d.stop_reason ?? "") });
+    return json({ text, model, content: d.content ?? [], stop_reason: d.stop_reason ?? "" });
   } catch (e) {
     return json({ error: "failed", detail: String(e) }, 500);
   }
