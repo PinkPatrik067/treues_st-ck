@@ -427,6 +427,7 @@ function makeAi() {
 function dataText(days) {
   const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - (days - 1));
   const iso = isoDay(from), L = [];
+  if (S.coachNote) L.push(noteLine().trim());
   L.push("Tagesziele für Muskelaufbau: " + goals().kcal + " kcal und " + goals().p + " g Eiweiß.");
   L.push("Heute ist " + isoDay(new Date()) + ". Trainingsplan: A-Day, B-Day, C-Day im Wechsel. Gewichte in " + U() + ".");
   const ws = S.workouts.filter((w) => w.start >= from.getTime()).sort((x, y) => x.start - y.start);
@@ -488,7 +489,8 @@ function runTool(name, a) {
       "PLÄNE:", ...ROUTINES.map((r) => r.name + ": " + r.ex.map((e) => e.n + " " + e.sets + "x" + (e.reps || "-")).join("; ")),
       "ÜBUNGEN im Verlauf (Anzahl Einheiten, zuletzt):", ...[...ex].map(([n, o]) => n + ": " + o.n + ", " + isoDay(o.last)),
       "COACH-ZIELGEWICHTE:", ...Object.values(S.targets || {}).map((t) => t.n + ": " + t.w + " " + U() + (t.r ? " x " + t.r : "") + " (gesetzt " + t.date + ")"),
-      "Supplements laut Liste: " + SUPPS.join(", ")
+      "Supplements laut Liste: " + SUPPS.join(", "),
+      S.coachNote ? "NOTIZ DES NUTZERS (vom " + (S.coachNoteDate || "unbekannt") + "): " + S.coachNote : "Keine Notiz des Nutzers hinterlegt."
     ].join("\n");
   }
   if (name === "uebung_verlauf") {
@@ -528,11 +530,13 @@ function runTool(name, a) {
   }
   return "Unbekanntes Werkzeug.";
 }
+// Die Notiz des Nutzers geht in jede KI-Anfrage. Bei Verletzungen plant die KI darum herum und beurteilt sie nicht.
+const noteLine = () => S.coachNote ? "\n\nNOTIZ DES NUTZERS (vom " + (S.coachNoteDate || "unbekannt") + ", unbedingt beachten): " + S.coachNote + "\nRichte Empfehlungen und Vorschläge danach. Bei einer Verletzung: schlage keine Belastung des betroffenen Bereichs und keine Steigerungen dort vor, werte ausgelassene Übungen nicht als Stagnation, stelle keine Diagnose und verweise für die Beurteilung an Trainer oder Arzt." : "";
 const coachSystem = () => "Du bist der persönliche Kraft- und Ernährungscoach in der App Treues Stück. Der Nutzer macht Krafttraining nach den Plänen A-, B- und C-Day und will Muskeln aufbauen." + (S.goals && num(S.goals.age) && num(S.goals.age) < 18 ? " Er ist " + S.goals.age + " Jahre alt und noch im Wachstum: empfiehl vernünftige, altersgerechte Steigerungen, saubere Technik und genug Essen und Schlaf." : "") +
   " Arbeite wie ein Agent: Schlage die nötigen Daten mit den Werkzeugen nach, bevor du etwas behauptest, und nenne konkrete Zahlen und Daten aus den Ergebnissen. Rate nicht. Wenn Daten fehlen, sag das in einem Satz." +
   " Antworte auf Deutsch, direkt und in einfachen Worten, als reiner Text ohne Markdown-Zeichen und ohne Sternchen, höchstens 160 Wörter, außer der Nutzer will mehr." +
   " Vorschläge für Tagesziele oder Zielgewichte machst du nur über die Vorschlag-Werkzeuge, höchstens zwei pro Antwort, und nur wenn die Daten sie stützen. Behaupte nie, etwas sei geändert: Der Nutzer bestätigt jeden Vorschlag selbst. Steigere Gewichte in kleinen Schritten." +
-  " Gesundheit geht vor: keine Crash-Diäten, keine Kalorienziele unter dem Bedarf, keine Empfehlungen zu Medikamenten oder leistungssteigernden Mitteln. Bei Schmerzen oder Verletzungen verweise an Trainer oder Arzt. Heute ist " + isoDay(new Date()) + ".";
+  " Gesundheit geht vor: keine Crash-Diäten, keine Kalorienziele unter dem Bedarf, keine Empfehlungen zu Medikamenten oder leistungssteigernden Mitteln. Bei Schmerzen oder Verletzungen verweise an Trainer oder Arzt. Heute ist " + isoDay(new Date()) + "." + noteLine();
 async function coachAsk(q) {
   if (!ai) return toast("Die KI ist in dieser Version noch nicht angeschlossen.");
   if (aiBusy) return;
@@ -735,6 +739,12 @@ const VIEWS = {
         <button class="btn">Ziele speichern</button>
         <p class="small muted">Das sind Richtwerte für Muskelaufbau bei regelmäßigem Training. Steigt dein Gewicht über zwei bis drei Wochen nicht, erhöh die Kalorien um 150 bis 200. Bei gesundheitlichen Fragen sprich mit einem Arzt.</p>
       </form></div>
+    <div class="card"><h3>Notizen für den Coach</h3><p class="small muted">Was der Coach wissen soll, bis du es änderst: zum Beispiel eine Verletzung, eine stressige Woche oder fehlende Geräte. Coach, Einschätzung und der tägliche Überblick lesen die Notiz jedes Mal mit.</p>
+      <form id="noteForm" style="display:flex;flex-direction:column;gap:10px">
+        <label for="cNote">Notiz<textarea id="cNote" maxlength="500" placeholder="z. B. rechte Schulter verletzt seit 8.12., kein Überkopfdrücken">${esc(S.coachNote || "")}</textarea></label>
+        ${S.coachNote && S.coachNoteDate ? `<p class="small muted">Gespeichert am ${niceDay(S.coachNoteDate)}.</p>` : ""}
+        <div class="grid2"><button type="button" class="btn ghost" data-note-clear ${S.coachNote ? "" : "disabled"}>Löschen</button><button class="btn">Speichern</button></div>
+      </form></div>
     <div class="card"><div class="row"><h3>Mitteilungen</h3><span class="pill ${pushOn() ? "on" : ""}">${pushOn() ? "eingeschaltet" : "aus"}</span></div>
       <p class="small muted">${pushCan() ? "Pause vorbei, Essens-Erinnerung um 20 Uhr (nur wenn zum Tagesziel noch etwas fehlt) und dein KI-Überblick um 17:45 Uhr." : "Mitteilungen gehen nur, wenn du die App vom Home-Bildschirm öffnest."}</p>
       ${pushCan() ? (pushOn() ? `<div class="grid2"><button class="btn ghost" data-push="test">Testmitteilung</button><button class="btn ghost" data-push="off">Ausschalten</button></div>` : `<button class="btn" data-push="on">Mitteilungen einschalten</button>`) : ""}</div>
@@ -801,6 +811,7 @@ $("#view").addEventListener("click", (e) => {
   else if (d.ai) runAi(d.ai);
   else if ("est" in d) estimateMeal(t);
   else if (d.coachQ) coachAsk(d.coachQ);
+  else if ("noteClear" in d) { S.coachNote = ""; S.coachNoteDate = ""; save(); render(); toast("Notiz gelöscht."); }
   else if (d.propOk) decideProposal(Number(d.propOk), true);
   else if (d.propNo) decideProposal(Number(d.propNo), false);
   else if (d.push) pushAction(d.push, t);
@@ -824,6 +835,10 @@ $("#view").addEventListener("submit", (e) => {
     const min = num($("#aMin").value); if (min <= 0) return toast("Bitte die Dauer in Minuten eintragen.");
     S.activities.push({ id: uid(), sport: $("#aSport").value, date: $("#aDate").value || isoDay(new Date()), min, note: $("#aNote").value.trim() });
     save(); actOpen = false; tab = "start"; render(); toast("Aktivität gespeichert.");
+  }
+  if (e.target.id === "noteForm") {
+    S.coachNote = $("#cNote").value.trim().slice(0, 500); S.coachNoteDate = S.coachNote ? isoDay(new Date()) : "";
+    save(); render(); toast(S.coachNote ? "Notiz gespeichert. Der Coach berücksichtigt sie ab jetzt." : "Notiz gelöscht.");
   }
   if (e.target.id === "goalForm") {
     S.goals = { kcal: Math.round(num($("#gK").value)), p: Math.round(num($("#gP").value)), w: $("#gW").value, wu: $("#gU").value, h: $("#gH").value, age: $("#gA").value };

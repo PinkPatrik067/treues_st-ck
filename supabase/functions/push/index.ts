@@ -63,7 +63,7 @@ async function send(userId: string, payload: { title: string; body: string; tag:
 
 // ---------- Daten des Nutzers ----------
 type Meal = { date: string; text?: string; kcal?: unknown; p?: unknown; c?: unknown; f?: unknown };
-type Core = { workouts?: { name: string; start: number; dur: number; ex: { n: string; sets: { w?: unknown; r?: unknown; warm?: boolean }[] }[] }[]; activities?: { date: string; sport: string; min: number }[]; goals?: { kcal?: number; p?: number }; unit?: string; supps?: Record<string, string[]> };
+type Core = { workouts?: { name: string; start: number; dur: number; ex: { n: string; sets: { w?: unknown; r?: unknown; warm?: boolean }[] }[] }[]; activities?: { date: string; sport: string; min: number }[]; goals?: { kcal?: number; p?: number }; coachNote?: string; unit?: string; supps?: Record<string, string[]> };
 async function load(userId: string): Promise<{ core: Core; meals: Meal[] }> {
   const r = await db.from("app_state").select("core,meals").eq("user_id", userId).maybeSingle();
   return { core: (r.data?.core ?? {}) as Core, meals: (r.data?.meals ?? []) as Meal[] };
@@ -116,6 +116,7 @@ async function kiMessage(userId: string, core: Core, meals: Meal[], day: string,
       "TRAININGS der letzten 7 Tage:", ...ws.map((w) => `${dayOf(w.start, tz)} ${w.name}, ${Math.round(w.dur / 60)} Min, ${Math.round(volume(w))} ${U}: ${w.ex.map((e) => e.n + " " + e.sets.map((s) => (num(s.w) ? s.w + "x" : "") + (s.r ?? 0)).join("/")).join("; ")}`),
       "ANDERE AKTIVITÄTEN:", ...as.map((a) => `${a.date} ${a.sport} ${a.min} Min`),
       `ESSEN heute: ${kcal} kcal, ${p} g Eiweiß. ${today.map((m) => m.text ?? "").join(" | ")}`,
+      core.coachNote ? `NOTIZ DES NUTZERS (unbedingt beachten, bei Verletzung keine Belastung des betroffenen Bereichs vorschlagen und nichts diagnostizieren): ${String(core.coachNote).slice(0, 500)}` : "",
     ];
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
