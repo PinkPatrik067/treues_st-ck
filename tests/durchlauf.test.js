@@ -12,6 +12,9 @@ const BILDER = process.env.BILDER || path.join(__dirname, "..", "test-results", 
 fs.mkdirSync(BILDER, { recursive: true });
 const foto = (page, name) => page.screenshot({ path: path.join(BILDER, name + ".png") });
 const angemeldet = (p) => p.waitForFunction(() => typeof me !== "undefined" && me && !document.querySelector("#login").classList.contains("on"));
+// Die Testuhr läuft weiter, daher darf die Anzeige eine Sekunde abweichen
+const sek = (t) => { const [m, x] = t.split(":").map(Number); return m * 60 + x; };
+const etwa = async (p, sel, soll) => { const ist = sek(await p.textContent(sel)); assert.ok(Math.abs(ist - soll) <= 1, sel + ": " + ist + " statt " + soll); };
 const ICON = path.join(__dirname, "..", "icons", "icon-512.png");
 
 test("Login: falsches Passwort, dann Anmelden", async () => {
@@ -59,11 +62,11 @@ test("Training: starten, Sätze, Pausentimer, Rekord, beenden mit Abschluss-Anim
     await squat.locator("[data-chk]").nth(1).click();
     assert.equal(await squat.locator("input[data-f=w]").nth(1).inputValue(), "185");
     await p.waitForSelector("#rest.on");
-    assert.equal(await p.textContent("#restTime"), "1:30");
+    await etwa(p, "#restTime", 90);
     await p.click("[data-rest='15']"); await p.clock.runFor(300);
-    assert.equal(await p.textContent("#restTime"), "1:45");
+    await etwa(p, "#restTime", 105);
     await p.click("[data-rest='-15']"); await p.clock.runFor(300);
-    assert.equal(await p.textContent("#restTime"), "1:30");
+    await etwa(p, "#restTime", 90);
     await foto(p, "04-pausentimer");
     await p.clock.runFor(91000);
     await p.waitForSelector("#rest.done");
