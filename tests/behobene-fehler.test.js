@@ -34,3 +34,37 @@ test("Fehler 1: Essens-Formular verliert beim Abhaken eines Supplements weder Ei
     assert.deepEqual(a.errors, []);
   } finally { await a.close(); }
 });
+
+test("Fehler 2: App bleibt über Nacht offen, am Morgen gelten Datum und Essens-Tag von heute", async () => {
+  const a = await openApp({ fake: LOGGED_IN, app: appMit(), clock: new Date("2026-12-10T23:58:00-05:00").getTime() });
+  const p = a.page;
+  try {
+    await angemeldet(p);
+    await p.click("nav [data-tab=essen]");
+    assert.equal(await p.textContent("#view h2"), "Heute");
+    await p.clock.runFor(8 * 3600e3);
+    // Zurückkehren in die App zeichnet neu
+    await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    assert.equal(await p.textContent("#today"), "Freitag, 11. Dezember");
+    assert.equal(await p.textContent("#view h2"), "Heute");
+    await p.click("[data-supp=Kreatin]");
+    await p.click("[data-meal-toggle]"); await p.fill("#mText", "Frühstück"); await p.click("#mealForm button:not([type])");
+    await p.waitForFunction(() => S.meals.length === 1);
+    assert.equal(await p.evaluate(() => S.meals[0].date), "2026-12-11");
+    assert.deepEqual(await p.evaluate(() => S.supps), { "2026-12-11": ["Kreatin"] });
+    assert.deepEqual(a.errors, []);
+  } finally { await a.close(); }
+});
+
+test("Fehler 2: ein bewusst gewählter anderer Tag im Essen bleibt nach Mitternacht stehen", async () => {
+  const a = await openApp({ fake: LOGGED_IN, app: appMit(), clock: new Date("2026-12-10T23:58:00-05:00").getTime() });
+  const p = a.page;
+  try {
+    await angemeldet(p);
+    await p.click("nav [data-tab=essen]"); await p.click("[data-day='-1']");
+    await p.clock.runFor(10 * 60e3);
+    await p.click("nav [data-tab=start]"); await p.click("nav [data-tab=essen]");
+    assert.equal(await p.textContent("#view h2"), "Mi., 9. Dez.");
+    assert.equal(await p.textContent("#today"), "Freitag, 11. Dezember");
+  } finally { await a.close(); }
+});

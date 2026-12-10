@@ -680,7 +680,7 @@ const ICON = {
   ki: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16v4M17 18h4"/>'
 };
 const TABS = [["start", "Start"], ["training", "Training"], ["profil", "Profil"], ["essen", "Essen"], ["ki", "KI"]];
-let tab = "training", foodDay = isoDay(new Date()), kiRange = "tag", actOpen = false, mealOpen = false, mealFiles = [];
+let tab = "training", foodDay = isoDay(new Date()), shownDay = foodDay, kiRange = "tag", actOpen = false, mealOpen = false, mealFiles = [];
 const MAX_PHOTOS = 4;
 function drawTabs() {
   $("#tabs").innerHTML = TABS.map(([id, label]) => `<button data-tab="${id}" ${tab === id ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[id]}</svg>${label}</button>`).join("");
@@ -688,7 +688,16 @@ function drawTabs() {
 $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; render(); $("#view").scrollTop = 0; } });
 
 /* ---------- Ansichten ---------- */
+// Bleibt die App über Mitternacht offen, rückt "Heute" mit: Kopfzeile und Essens-Tag springen auf das neue Datum.
+// Hat man im Essen bewusst einen anderen Tag geöffnet, bleibt dieser stehen.
+function showToday() { $("#today").textContent = new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }); }
+function syncDay() {
+  const d = isoDay(new Date()); if (d === shownDay) return false;
+  if (foodDay === shownDay) foodDay = d;
+  shownDay = d; showToday(); return true;
+}
 function render() {
+  syncDay();
   // Ein offenes Essens-Formular behält beim Neuzeichnen seine Eingaben und die Vorschau der gewählten Fotos
   const keep = $("#mealForm") ? ["mText", "mK", "mP", "mC", "mF"].map((id) => [id, $("#" + id).value]) : null;
   drawTabs(); $("#view").innerHTML = VIEWS[tab]();
@@ -1020,7 +1029,7 @@ function celebrate(prCount, vol) {
 }
 
 /* ---------- Start ---------- */
-$("#today").textContent = new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
+showToday();
 render();
 if (S.active) openWorkout();
 ai = sb ? makeAi() : null; aiReady = true;
@@ -1048,6 +1057,9 @@ function clearNotes() {
   try { if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) {}
 }
 document.addEventListener("visibilitychange", clearNotes); addEventListener("pageshow", clearNotes); clearNotes();
+// Zurück in der App nach Mitternacht: Ansicht mit dem neuen Datum zeichnen
+const dayBack = () => { if (document.visibilityState === "visible" && syncDay()) render(); };
+document.addEventListener("visibilitychange", dayBack); addEventListener("pageshow", dayBack); addEventListener("focus", dayBack);
 { const h = location.hash.slice(1); if (TABS.some((x) => x[0] === h)) { tab = h; render(); } }
 </script>
 </body>
