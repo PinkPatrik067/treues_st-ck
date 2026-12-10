@@ -83,3 +83,42 @@ test("Fehler 3: übernommener Tagesziel-Vorschlag zeigt bei \"bisher\" weiter di
     assert.deepEqual(await p.evaluate(() => [S.goals.kcal, S.goals.p]), [3200, 150]);
   } finally { await a.close(); }
 });
+
+// Zählt, wie oft eine Funktion der App in fünf Sekunden Testzeit aufgerufen wird, und teilt durch fünf
+async function aufrufeProSekunde(p, name) {
+  await p.evaluate((n) => { window.__z = 0; const o = window[n]; window[n] = function () { window.__z++; return o.apply(this, arguments); }; }, name);
+  await p.clock.runFor(5000);
+  return p.evaluate(() => window.__z / 5);
+}
+
+test("Fehler 4: Pausentimer läuft nur einmal, auch wenn während der Pause weitere Sätze abgehakt werden", async () => {
+  const a = await openApp({ fake: LOGGED_IN, app: appMit(), clock: JETZT });
+  const p = a.page;
+  try {
+    await angemeldet(p);
+    await p.click("[data-start=A]");
+    const ex = p.locator(".ex").nth(0);
+    for (const i of [1, 2, 3]) await ex.locator("[data-chk]").nth(i).click();
+    const n = await aufrufeProSekunde(p, "restTick");
+    assert.ok(n <= 4.4, n + " Aufrufe pro Sekunde statt 4 (alle 250 ms)");
+    await p.clock.runFor(90000);
+    assert.match(await p.textContent("#restLabel"), /Pause vorbei/);
+  } finally { await a.close(); }
+});
+
+test("Fehler 4: Trainingsuhr läuft nur einmal, wenn ein laufendes Training beim Start doppelt geöffnet wird", async () => {
+  const active = { name: "A-Day", start: JETZT - 600e3, ex: [{ n: "Squat (Langhantel)", note: "", reps: "", rest: 90, sets: [{ w: "", r: "", done: false, warm: false }] }] };
+  const lokal = appMit({ active, ts: JETZT - 5000 });
+  const online = Object.assign({}, lokal, { ts: JETZT - 1000 }); delete online.meals;
+  const fake = Object.assign({}, LOGGED_IN, { rows: { "nutzer-1": { user_id: "nutzer-1", core: online, meals: [], img: "", ts: JETZT - 1000 } } });
+  const a = await openApp({ fake, app: lokal, clock: JETZT });
+  const p = a.page;
+  try {
+    await angemeldet(p);
+    await p.waitForSelector("#workout.on");
+    await p.waitForFunction(() => cloudState === "ok");
+    const n = await aufrufeProSekunde(p, "tick");
+    assert.ok(n <= 1.2, n + " Aufrufe pro Sekunde statt 1");
+    assert.match(await p.textContent("#wTime"), /^10:0\d$/);
+  } finally { await a.close(); }
+});

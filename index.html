@@ -964,7 +964,9 @@ $("#wFinish").onclick = () => {
   S.workouts.push({ id: uid(), name: S.active.name, start: S.active.start, dur: (Date.now() - S.active.start) / 1000, ex, prs });
   S.active = null; save(); stopRest(); $("#workout").classList.remove("on"); tab = "start"; const done = S.workouts[S.workouts.length - 1]; render(); celebrate(prs.length, volume(done));
 };
-function tick() { if (!S.active) return; $("#wTime").textContent = clock((Date.now() - S.active.start) / 1000); setTimeout(tick, 1000); }
+// Je nur ein Zeitgeber für Trainingsuhr und Pause, auch wenn das Training mehrfach geöffnet oder die Pause neu gestartet wird
+let tickT = null, restT = null;
+function tick() { clearTimeout(tickT); if (!S.active) return; $("#wTime").textContent = clock((Date.now() - S.active.start) / 1000); tickT = setTimeout(tick, 1000); }
 
 /* ---------- Pausentimer ---------- */
 let rest = null, audio = null;
@@ -978,6 +980,7 @@ function startRest(sec, name) {
 }
 function stopRest() { if (rest && !rest.rang) pushRest(0, ""); rest = null; $("#rest").classList.remove("on", "done"); }
 function restTick() {
+  clearTimeout(restT);
   if (!rest) return;
   const left = (rest.end - Date.now()) / 1000;
   $("#restTime").textContent = clock(left);
@@ -989,7 +992,7 @@ function restTick() {
     setTimeout(() => { if (rest && rest.rang) stopRest(); }, 6000);
     return;
   }
-  setTimeout(restTick, 250);
+  restT = setTimeout(restTick, 250);
 }
 $("#rest").addEventListener("click", (e) => {
   const b = e.target.closest("[data-rest]"); if (!b || !rest) return;
