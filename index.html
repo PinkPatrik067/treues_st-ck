@@ -662,7 +662,7 @@ function markPRs(name, sets) {
 }
 const setCount = (w) => w.ex.reduce((a, e) => a + e.sets.filter((s) => !s.warm).length, 0);
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), msg.length > 80 ? 9000 : 2600); }
-function ask(text, yes) { $("#confirmText").textContent = text; $("#confirm").classList.add("on"); $("#confirmYes").onclick = () => { $("#confirm").classList.remove("on"); yes(); }; }
+function ask(text, yes, yesLabel) { $("#confirmText").textContent = text; $("#confirmYes").textContent = yesLabel || "Ja"; $("#confirm").classList.add("on"); $("#confirmYes").onclick = () => { $("#confirm").classList.remove("on"); yes(); }; }
 $("#confirmNo").onclick = () => $("#confirm").classList.remove("on");
 function lastSets(name) {
   const k = norm(name);
@@ -957,13 +957,17 @@ $("#wBody").addEventListener("click", (e) => {
 });
 $("#wDiscard").onclick = () => ask("Training verwerfen? Die Einträge gehen verloren.", () => { S.active = null; save(); stopRest(); $("#workout").classList.remove("on"); render(); });
 $("#wFinish").onclick = () => {
+  if (!S.active.ex.some((e) => e.sets.some((s) => s.done))) return toast("Hake zuerst mindestens einen Satz ab.");
+  ask("Training beenden?", finishWorkout, "Beenden"); // erst nach Bestätigung speichern und feiern
+};
+function finishWorkout() {
+  if (!S.active) return;
   const prs = [];
   S.active.ex.forEach((e) => markPRs(e.n, e.sets).forEach((t, i) => { if (t.length) prs.push({ n: e.n, t: t.join(", "), s: num(e.sets[i].w) > 0 ? e.sets[i].w + " " + U() + " × " + e.sets[i].r : e.sets[i].r + " Wdh." }); }));
   const ex = S.active.ex.map((e) => ({ n: e.n, sets: e.sets.filter((s) => s.done).map((s) => ({ w: s.w, r: s.r, warm: s.warm, done: true })) })).filter((e) => e.sets.length);
-  if (!ex.length) return toast("Hake zuerst mindestens einen Satz ab.");
   S.workouts.push({ id: uid(), name: S.active.name, start: S.active.start, dur: (Date.now() - S.active.start) / 1000, ex, prs });
   S.active = null; save(); stopRest(); $("#workout").classList.remove("on"); tab = "start"; const done = S.workouts[S.workouts.length - 1]; render(); celebrate(prs.length, volume(done));
-};
+}
 // Je nur ein Zeitgeber für Trainingsuhr und Pause, auch wenn das Training mehrfach geöffnet oder die Pause neu gestartet wird
 let tickT = null, restT = null;
 function tick() { clearTimeout(tickT); if (!S.active) return; $("#wTime").textContent = clock((Date.now() - S.active.start) / 1000); tickT = setTimeout(tick, 1000); }

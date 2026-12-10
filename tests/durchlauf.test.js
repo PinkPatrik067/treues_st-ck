@@ -91,6 +91,9 @@ test("Training: starten, Sätze, Pausentimer, Rekord, beenden mit Abschluss-Anim
     // Beenden: Abschluss-Animation mit Gesamtgewicht und Rekorden
     await p.clock.runFor(10 * 60000);
     await p.click("#wFinish");
+    assert.equal(await p.textContent("#confirmText"), "Training beenden?");
+    await foto(p, "07a-beenden-dialog");
+    await p.click("#confirmYes");
     await p.waitForSelector("#party.on");
     await p.clock.runFor(1200);
     const note = await p.textContent("#partyNote");
