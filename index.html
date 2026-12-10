@@ -688,7 +688,12 @@ function drawTabs() {
 $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; render(); $("#view").scrollTop = 0; } });
 
 /* ---------- Ansichten ---------- */
-function render() { drawTabs(); $("#view").innerHTML = VIEWS[tab](); }
+function render() {
+  // Ein offenes Essens-Formular behält beim Neuzeichnen seine Eingaben und die Vorschau der gewählten Fotos
+  const keep = $("#mealForm") ? ["mText", "mK", "mP", "mC", "mF"].map((id) => [id, $("#" + id).value]) : null;
+  drawTabs(); $("#view").innerHTML = VIEWS[tab]();
+  if ($("#mealForm")) { if (keep) keep.forEach(([id, v]) => { $("#" + id).value = v; }); drawMealPrev(); }
+}
 const VIEWS = {
   start() {
     const weekAgo = Date.now() - 7 * 864e5;
