@@ -642,6 +642,13 @@ const setCount = (w) => w.ex.reduce((a, e) => a + e.sets.filter((s) => !s.warm).
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), msg.length > 80 ? 9000 : 2600); }
 function ask(text, yes, yesLabel) { $("#confirmText").textContent = text; $("#confirmYes").textContent = yesLabel || "Ja"; $("#confirm").classList.add("on"); $("#confirmYes").onclick = () => { $("#confirm").classList.remove("on"); yes(); }; }
 $("#confirmNo").onclick = () => $("#confirm").classList.remove("on");
+// Satz vom letzten Mal, der zu Satz si passt: Aufwärmsatz zu Aufwärmsatz, Arbeitssatz zu Arbeitssatz, jeweils in ihrer Reihenfolge.
+// Gibt es keinen passenden, bleibt "Vorher" leer.
+function prevFor(prev, sets, si) {
+  const warm = !!sets[si].warm; let k = 0;
+  for (let i = 0; i < si; i++) if (!!sets[i].warm === warm) k++;
+  return prev.filter((p) => !!p.warm === warm)[k];
+}
 function lastSets(name) {
   const k = norm(name);
   const list = S.workouts.slice().sort((a, b) => b.start - a.start);
@@ -911,7 +918,7 @@ function drawWorkout() {
     const prev = lastSets(e.n), prs = markPRs(e.n, e.sets); let n = 0;
     return `<div class="card ex"><h3>${esc(e.n)}</h3>${e.note ? `<p class="small muted">${esc(e.note)}</p>` : ""}${(S.targets || {})[norm(e.n)] ? `<p class="small" style="color:var(--accent);font-weight:600">Ziel vom Coach: ${String(S.targets[norm(e.n)].w).replace(".", ",")} ${U()}${S.targets[norm(e.n)].r ? " × " + S.targets[norm(e.n)].r : ""}</p>` : ""}<p class="small muted">${e.reps ? "Ziel: " + e.reps + " Wdh. · " : ""}${e.rest ? "Pause " + clock(e.rest) : "ohne Pausentimer"}</p>
     <div class="sets"><span class="hd">Satz</span><span class="hd">Vorher</span><span class="hd">${U()}</span><span class="hd">Wdh.</span><span class="hd"></span>
-    ${e.sets.map((s, si) => { const p = prev[si]; if (!s.warm) n++; return `<span class="no ${s.warm ? "warm" : ""}" title="${s.warm ? "Aufwärmsatz" : ""}">${s.warm ? "W" : n}</span><span class="prev">${p && (p.w || p.r) ? fmtSet(p) : "–"}</span>
+    ${e.sets.map((s, si) => { const p = prevFor(prev, e.sets, si); if (!s.warm) n++; return `<span class="no ${s.warm ? "warm" : ""}" title="${s.warm ? "Aufwärmsatz" : ""}">${s.warm ? "W" : n}</span><span class="prev">${p && (p.w || p.r) ? fmtSet(p) : "–"}</span>
       <input aria-label="Gewicht" inputmode="decimal" data-f="w" data-e="${ei}" data-s="${si}" value="${esc(s.w)}" placeholder="${p ? esc(p.w) : ""}">
       <input aria-label="Wiederholungen" inputmode="numeric" data-f="r" data-e="${ei}" data-s="${si}" value="${esc(s.r)}" placeholder="${p ? esc(p.r) : ""}">
       <button class="chk" aria-label="Satz erledigt" aria-pressed="${s.done}" data-chk data-e="${ei}" data-s="${si}">✓</button>${prs[si].length ? `<span class="pr">Neuer Rekord: ${prs[si].join(", ")}</span>` : ""}`; }).join("")}</div>
@@ -923,7 +930,7 @@ $("#wBody").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
   if (d.add) { S.active.ex[d.add].sets.push({ w: "", r: "", done: false, warm: false }); save(); drawWorkout(); }
   if ("chk" in d) {
-    const ex = S.active.ex[d.e], s = ex.sets[d.s], prev = lastSets(ex.n)[d.s];
+    const ex = S.active.ex[d.e], s = ex.sets[d.s], prev = prevFor(lastSets(ex.n), ex.sets, Number(d.s));
     s.done = !s.done;
     if (s.done && prev) { if (s.w === "") s.w = prev.w; if (s.r === "") s.r = prev.r; }
     save(); drawWorkout();
