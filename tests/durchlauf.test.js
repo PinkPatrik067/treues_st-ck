@@ -242,3 +242,43 @@ test("Hevy-Import über das Profil", async () => {
     assert.deepEqual(a.errors, []);
   } finally { await a.close(); }
 });
+
+test("Profil: Tagesziele berechnen und speichern, Abschlussbild wählen, Rekorde", async () => {
+  const a = await openApp({ fake: LOGGED_IN, app: appMit(), clock: JETZT });
+  const p = a.page;
+  try {
+    await angemeldet(p);
+    await p.click("nav [data-tab=profil]");
+    assert.match(await p.textContent("#view"), /Bankdrücken \(Langhantel\)135 lbs · 1RM 180/);
+    assert.match(await p.textContent("#view"), /Plank-Liegestütz2 Wdh\./);
+    await p.fill("#gW", "165"); await p.selectOption("#gU", "lbs"); await p.fill("#gH", "180"); await p.fill("#gA", "17");
+    await p.click("[data-goal-calc]");
+    // 165 lbs = 74,8 kg: Grundumsatz 10·74,8 + 6,25·180 − 5·17 + 5 = 1793 → ×1,7 + 250 = 3300 kcal; Eiweiß 1,8 g/kg = 135 g
+    assert.equal(await p.inputValue("#gK"), "3300"); assert.equal(await p.inputValue("#gP"), "135");
+    await p.click("#goalForm button:not([type])");
+    assert.match(await p.textContent("#toast"), /Ziele gespeichert: 3300 kcal, 135 g Eiweiß/);
+    assert.equal(await p.evaluate(() => S.goals.wu), "lbs");
+    await p.setInputFiles("#partyFile", ICON);
+    await p.waitForFunction(() => /Abschlussbild gespeichert/.test(document.querySelector("#toast").textContent));
+    assert.match(await p.evaluate(() => S.partyImg), /^data:image\/jpeg;base64,/);
+    assert.match(await p.textContent("#view"), /online gesichert|wird geladen/);
+    await foto(p, "16-profil");
+    assert.deepEqual(a.errors, []);
+  } finally { await a.close(); }
+});
+
+test("KI-Fehler werden verständlich gemeldet und der Chat bleibt sauber", async () => {
+  const a = await openApp({ fake: Object.assign({ kiError: "rate_limited" }, LOGGED_IN), app: appMit(), clock: JETZT });
+  const p = a.page;
+  try {
+    await angemeldet(p);
+    await p.click("nav [data-tab=ki]");
+    await p.click("[data-ai]");
+    await p.waitForFunction(() => /Zu viele Anfragen/.test(document.querySelector("#view").textContent));
+    await p.fill("#chatIn", "Wie läuft Bankdrücken?"); await p.click("#chatForm button");
+    await p.waitForFunction(() => /Zu viele Anfragen/.test(document.querySelector("#toast").textContent));
+    assert.equal(await p.locator(".bubble").count(), 0, "keine halbe Unterhaltung im Chat");
+    assert.equal(await p.isEnabled("#chatIn"), true);
+    assert.deepEqual(a.errors, []);
+  } finally { await a.close(); }
+});
