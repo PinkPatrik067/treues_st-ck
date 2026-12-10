@@ -49,3 +49,22 @@ test("Punkt 15: ohne abgehakten Satz kommt keine Rückfrage, sondern der Hinweis
     assert.match(await p.textContent("#toast"), /mindestens einen Satz/);
   } finally { await a.close(); }
 });
+
+test("Punkt 18: \"Modelle vergleichen (Test)\" ist entfernt, Schätzen und Speichern gehen weiter", async () => {
+  const a = await openApp({ fake: LOGGED_IN, app: appMit(), clock: JETZT });
+  const p = a.page;
+  try {
+    await angemeldet(p);
+    await p.click("nav [data-tab=essen]"); await p.click("[data-meal-toggle]");
+    assert.equal(await p.locator("[data-cmp], #cmpOut").count(), 0);
+    assert.doesNotMatch(await p.textContent("#mealForm"), /Modelle vergleichen/);
+    assert.equal(await p.evaluate(() => typeof compareModels), "undefined");
+    await p.fill("#mText", "Hähnchen mit Reis"); await p.click("[data-est]");
+    await p.waitForFunction(() => document.querySelector("#mK").value === "650");
+    // Nur eine Anfrage an die KI, mit dem stärksten Modell
+    assert.deepEqual(await p.evaluate(() => window.__kiLog.map((b) => b.tier)), ["best"]);
+    await p.click("#mealForm button:not([type])");
+    await p.waitForFunction(() => S.meals.length === 1);
+    assert.deepEqual(a.errors, []);
+  } finally { await a.close(); }
+});

@@ -414,13 +414,13 @@ function makeAi() {
       const last = messages[messages.length - 1];
       messages = messages.slice(0, -1).concat({ role: "user", content: blocks.concat({ type: "text", text: last.content }) });
     }
-    const data = await raw({ messages, tier: opts.tier || "default", max_tokens: opts.max_tokens || (opts.tier === "quick" ? 1000 : 3000) });
+    const data = await raw({ messages, tier: opts.tier || "default", max_tokens: opts.max_tokens || 3000 });
     const text = data.text || "";
     if (opts.onText) opts.onText({ text });
-    return { text, model: data.model || "" };
+    return { text };
   };
   call.raw = raw;
-  call.json = async (input, opts) => { const res = await call(input, opts), t = res.text, m = /\{[\s\S]*\}/.exec(t); if (!m) throw { code: "failed", detail: "keine Zahlen in der Antwort" }; const v = JSON.parse(m[0]); if (opts && opts.withModel) v._model = res.model; return v; };
+  call.json = async (input, opts) => { const res = await call(input, opts), t = res.text, m = /\{[\s\S]*\}/.exec(t); if (!m) throw { code: "failed", detail: "keine Zahlen in der Antwort" }; return JSON.parse(m[0]); };
   call.limits = async () => ({ images: true });
   return call;
 }
@@ -591,28 +591,6 @@ async function estimateSaved(id, btn) {
     save(); const top = $("#view").scrollTop; render(); $("#view").scrollTop = top; toast("Geschätzt: " + m.kcal + " kcal.");
   } catch (e) { toast(aiErr(e)); if (btn.isConnected) { btn.disabled = false; btn.textContent = "Von der KI schätzen"; } }
 }
-// Testwerkzeug: dieselbe Mahlzeit durch drei Modelle schicken und die Ergebnisse nebeneinander zeigen
-async function compareModels(btn) {
-  if (!ai) return toast("Die KI ist in dieser Version noch nicht angeschlossen.");
-  const text = $("#mText").value.trim(), out = $("#cmpOut");
-  if (!text && !mealFiles.length) return toast("Beschreibe das Essen oder wähle Fotos.");
-  btn.disabled = true; btn.textContent = "Vergleich läuft …"; out.textContent = "Alle drei Modelle rechnen gleichzeitig. Das dauert bis zu einer Minute.";
-  let images = null; try { if (mealFiles.length) images = await Promise.all(mealFiles.map(bigBlob)); } catch (e) {}
-  const tiers = [["quick", "Haiku 5.5 (schnell)"], ["default", "Sonnet 5.5"], ["best", "Opus 5.5"]];
-  const rows = await Promise.all(tiers.map(async ([tier, label]) => {
-    const t0 = Date.now(), opts = { cache: false, tier, max_tokens: 4000, withModel: true }; if (images) opts.images = images;
-    try { const v = await ai.json(mealPrompt(text, !!images), opts); return { label, v, sec: (Date.now() - t0) / 1000 }; }
-    catch (e) { return { label, err: aiErr(e), sec: (Date.now() - t0) / 1000 }; }
-  }));
-  out.textContent = "";
-  rows.forEach((r) => {
-    const p = document.createElement("p"); p.className = "small";
-    p.textContent = r.err ? r.label + ": " + r.err
-      : r.label + (r.v._model ? " [" + r.v._model + "]" : " [Modell unbekannt: Zwischenstation noch nicht aktualisiert]") + " · " + r.sec.toFixed(1) + " s\n" + Math.round(num(r.v.kcal)) + " kcal · " + Math.round(num(r.v.eiweiss_g)) + " g Eiweiß · " + Math.round(num(r.v.kohlenhydrate_g)) + " g KH · " + Math.round(num(r.v.fett_g)) + " g Fett\n" + String(r.v.beschreibung || "");
-    p.style.whiteSpace = "pre-wrap"; out.appendChild(p);
-  });
-  if (btn.isConnected) { btn.disabled = false; btn.textContent = "Modelle vergleichen (Test)"; }
-}
 async function estimateMeal(btn) {
   if (!ai) return toast("Die KI ist in dieser Version noch nicht angeschlossen.");
   const text = $("#mText").value.trim(), file = mealFiles[0];
@@ -772,8 +750,6 @@ const VIEWS = {
       <div id="mPrev" class="prev-row"></div>
       <div class="grid4"><label for="mK">kcal<input id="mK" type="number" inputmode="decimal" min="0"></label><label for="mP">Eiweiß g<input id="mP" type="number" inputmode="decimal" min="0"></label><label for="mC">Kohlenh. g<input id="mC" type="number" inputmode="decimal" min="0"></label><label for="mF">Fett g<input id="mF" type="number" inputmode="decimal" min="0"></label></div>
       <button type="button" class="btn ghost" data-est>Nährwerte von der KI schätzen lassen</button>
-      <button type="button" class="link" data-cmp>Modelle vergleichen (Test)</button>
-      <div id="cmpOut" style="display:flex;flex-direction:column;gap:8px"></div>
       <p class="small muted">Die KI schätzt aus Foto oder Beschreibung. Das ist ein Richtwert. Genaue Werte stehen auf der Packung.</p>
       <div class="grid2"><button type="button" class="btn ghost" data-meal-toggle>Abbrechen</button><button class="btn">Speichern</button></div></form>`
       : `<button class="btn wide" data-meal-toggle>Essen eintragen</button>`}</div>
@@ -823,7 +799,6 @@ $("#view").addEventListener("click", (e) => {
     if (!w || !h || !a) return toast("Trag zuerst Gewicht, Größe und Alter ein.");
     const g = goalsFrom(w, h, a); $("#gK").value = g.kcal; $("#gP").value = g.p; toast("Berechnet. Zum Übernehmen auf Ziele speichern tippen.");
   }
-  else if ("cmp" in d) compareModels(t);
   else if (d.reM) estimateSaved(d.reM, t);
   else if ("logout" in d) ask("Abmelden? Deine Daten bleiben online gesichert.", doLogout);
   else if (d.delW) ask("Dieses Training löschen?", () => { S.workouts = S.workouts.filter((w) => w.id !== d.delW); save(); render(); })
