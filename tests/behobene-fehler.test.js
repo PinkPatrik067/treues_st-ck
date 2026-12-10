@@ -68,3 +68,18 @@ test("Fehler 2: ein bewusst gewählter anderer Tag im Essen bleibt nach Mitterna
     assert.equal(await p.textContent("#today"), "Freitag, 11. Dezember");
   } finally { await a.close(); }
 });
+
+test("Fehler 3: übernommener Tagesziel-Vorschlag zeigt bei \"bisher\" weiter die alten Ziele", async () => {
+  const a = await openApp({ fake: LOGGED_IN, app: appMit(), clock: JETZT });
+  const p = a.page;
+  try {
+    await angemeldet(p);
+    await p.click("nav [data-tab=ki]"); await p.click("[data-coach-q]");
+    await p.waitForSelector("[data-prop-ok]");
+    const karte = p.locator(".prbox").nth(1);
+    assert.match(await karte.textContent(), /3\.200 kcal und 150 g Eiweiß pro Tag \(bisher 3\.000 kcal, 130 g\)/);
+    await karte.locator("[data-prop-ok]").click();
+    assert.match(await p.locator(".prbox").nth(1).textContent(), /\(bisher 3\.000 kcal, 130 g\).*Übernommen/);
+    assert.deepEqual(await p.evaluate(() => [S.goals.kcal, S.goals.p]), [3200, 150]);
+  } finally { await a.close(); }
+});

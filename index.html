@@ -517,7 +517,7 @@ function runTool(name, a) {
   if (name === "vorschlag_tagesziele") {
     const k = Math.round(num(a.kcal)), p = Math.round(num(a.eiweiss_g));
     if (k < 1800 || k > 6000 || p < 50 || p > 300) return "Abgelehnt: Werte außerhalb des sinnvollen Bereichs (1800 bis 6000 kcal, 50 bis 300 g Eiweiß).";
-    coachProps.push({ role: "proposal", kind: "ziele", kcal: k, p, why: String(a.begruendung || "").slice(0, 300), state: "offen" });
+    coachProps.push({ role: "proposal", kind: "ziele", kcal: k, p, was: goals(), why: String(a.begruendung || "").slice(0, 300), state: "offen" }); // was: Ziele zum Zeitpunkt des Vorschlags
     return "Der Vorschlag wird dem Nutzer als Karte angezeigt. Er ist noch nicht übernommen, der Nutzer entscheidet selbst.";
   }
   if (name === "vorschlag_zielgewicht") {
@@ -569,7 +569,7 @@ function decideProposal(i, ok) {
   if (ok && p.kind === "gewicht") { S.targets = S.targets || {}; S.targets[norm(p.n)] = { n: p.n, w: p.w, r: p.r, date: isoDay(new Date()) }; save(); toast("Zielgewicht übernommen. Es steht beim nächsten Training unter der Übung."); }
   const top = $("#view").scrollTop; render(); $("#view").scrollTop = top;
 }
-const proposalHtml = (p, i) => `<div class="prbox"><strong>${p.kind === "ziele" ? "Vorschlag: neue Tagesziele" : "Vorschlag: Zielgewicht"}</strong><p>${p.kind === "ziele" ? fmt(p.kcal) + " kcal und " + p.p + " g Eiweiß pro Tag (bisher " + fmt(goals().kcal) + " kcal, " + goals().p + " g)" : esc(p.n) + ": " + String(p.w).replace(".", ",") + " " + U() + (p.r ? " × " + p.r : "")}</p><p class="small muted">${esc(p.why)}</p>${p.state === "offen" ? `<div class="grid2"><button class="btn ghost" data-prop-no="${i}">Ablehnen</button><button class="btn" data-prop-ok="${i}">Übernehmen</button></div>` : `<span class="small muted">${p.state === "ok" ? "Übernommen" : "Abgelehnt"}</span>`}</div>`;
+const proposalHtml = (p, i) => `<div class="prbox"><strong>${p.kind === "ziele" ? "Vorschlag: neue Tagesziele" : "Vorschlag: Zielgewicht"}</strong><p>${p.kind === "ziele" ? fmt(p.kcal) + " kcal und " + p.p + " g Eiweiß pro Tag (bisher " + fmt((p.was || goals()).kcal) + " kcal, " + (p.was || goals()).p + " g)" : esc(p.n) + ": " + String(p.w).replace(".", ",") + " " + U() + (p.r ? " × " + p.r : "")}</p><p class="small muted">${esc(p.why)}</p>${p.state === "offen" ? `<div class="grid2"><button class="btn ghost" data-prop-no="${i}">Ablehnen</button><button class="btn" data-prop-ok="${i}">Übernehmen</button></div>` : `<span class="small muted">${p.state === "ok" ? "Übernommen" : "Abgelehnt"}</span>`}</div>`;
 
 function bigBlob(file) {
   return new Promise((ok, no) => {
