@@ -917,7 +917,7 @@ $("#view").addEventListener("change", (e) => {
   if (e.target.id === "partyFile" && e.target.files[0]) return fit(e.target.files[0], 640, .82).then((url) => { S.partyImg = url; save(); render(); toast("Abschlussbild gespeichert."); }, () => toast("Das Bild konnte nicht gelesen werden."));
   if (e.target.id !== "csv" || !e.target.files[0]) return;
   const fr = new FileReader();
-  fr.onload = () => { const n = importHevy(String(fr.result)); render(); toast(n < 0 ? "Das ist keine Hevy-Export-Datei." : n + " Trainings aus Hevy übernommen."); };
+  fr.onload = () => { const n = importHevy(String(fr.result)); render(); toast(n < 0 ? "Das ist keine Hevy-Export-Datei." : n === 1 ? "1 Training aus Hevy übernommen." : n + " Trainings aus Hevy übernommen."); };
   fr.readAsText(e.target.files[0]);
 });
 

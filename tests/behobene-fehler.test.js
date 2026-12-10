@@ -122,3 +122,15 @@ test("Fehler 4: Trainingsuhr läuft nur einmal, wenn ein laufendes Training beim
     assert.match(await p.textContent("#wTime"), /^10:0\d$/);
   } finally { await a.close(); }
 });
+
+test("Fehler 5: Meldung nach dem Hevy-Import in der Einzahl", async () => {
+  const a = await openApp({ fake: LOGGED_IN, app: appMit(), clock: JETZT });
+  const p = a.page;
+  try {
+    await angemeldet(p);
+    await p.click("nav [data-tab=profil]");
+    await p.setInputFiles("#csv", path.join(__dirname, "daten", "hevy-ein-training.csv"));
+    await p.waitForFunction(() => /Hevy/.test(document.querySelector("#toast").textContent));
+    assert.equal(await p.textContent("#toast"), "1 Training aus Hevy übernommen.");
+  } finally { await a.close(); }
+});
