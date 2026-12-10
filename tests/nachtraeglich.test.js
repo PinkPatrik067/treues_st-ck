@@ -118,3 +118,39 @@ test("Punkt 12: Vorher nach Satzart, auch mit mehreren Aufwärmsätzen und zusä
     assert.deepEqual(a.errors, []);
   } finally { await a.close(); }
 });
+
+test("Punkt 2: \"Alle Einträge löschen\" nennt genau, was gelöscht wird, und behält Tagesziele und Coach-Zielgewichte", async () => {
+  const app = appMit({
+    activities: [{ id: "a1", sport: "Tennis", date: "2026-12-09", min: 60, note: "" }],
+    meals: [{ id: "m1", date: "2026-12-10", text: "Müsli", kcal: "500", p: "20", c: "80", f: "10" }],
+    supps: { "2026-12-10": ["Kreatin"] },
+    goals: { kcal: 3300, p: 135, w: "165", wu: "lbs", h: "180", age: "17" },
+    targets: { "bankdrücken (langhantel)": { n: "Bankdrücken (Langhantel)", w: 140, r: 8, date: "2026-12-09" } },
+    partyImg: "data:image/jpeg;base64,AAAA"
+  });
+  const a = await openApp({ fake: LOGGED_IN, app, clock: JETZT });
+  const p = a.page;
+  try {
+    await angemeldet(p);
+    await p.click("nav [data-tab=profil]"); await p.click("[data-wipe]");
+    assert.equal(await p.textContent("#confirmText"), "Wirklich alle Trainings, Aktivitäten, Mahlzeiten und abgehakten Supplements löschen?");
+    // Abbrechen ändert nichts
+    await p.click("#confirmNo");
+    assert.equal(await p.evaluate(() => S.workouts.length), 1);
+    await p.click("[data-wipe]"); await p.click("#confirmYes");
+    const st = await p.evaluate(() => S);
+    assert.deepEqual([st.workouts, st.activities, st.meals, st.supps, st.active], [[], [], [], undefined, null]);
+    assert.deepEqual(st.goals, app.goals);
+    assert.deepEqual(st.targets, app.targets);
+    assert.deepEqual([st.unit, st.owner, st.partyImg], ["lbs", "nutzer-1", "data:image/jpeg;base64,AAAA"]);
+    // Sichtbar: Ziele im Profil, Coach-Ziel beim nächsten Training
+    assert.equal(await p.inputValue("#gK"), "3300");
+    assert.equal(await p.inputValue("#gP"), "135");
+    await p.click("nav [data-tab=training]"); await p.click("[data-start=A]");
+    assert.match(await p.locator(".ex").nth(1).textContent(), /Ziel vom Coach: 140 lbs × 8/);
+    // Und online gesichert
+    await p.clock.runFor(2000);
+    await p.waitForFunction(() => { const r = JSON.parse(localStorage.getItem("__fake_sb")).rows["nutzer-1"]; return r && r.core.workouts.length === 0 && r.core.goals && r.core.goals.kcal === 3300; });
+    assert.deepEqual(a.errors, []);
+  } finally { await a.close(); }
+});

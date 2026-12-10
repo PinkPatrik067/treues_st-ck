@@ -811,7 +811,8 @@ $("#view").addEventListener("click", (e) => {
   else if (d.delW) ask("Dieses Training löschen?", () => { S.workouts = S.workouts.filter((w) => w.id !== d.delW); save(); render(); })
   else if (d.delA) ask("Diese Aktivität löschen?", () => { S.activities = S.activities.filter((a) => a.id !== d.delA); save(); render(); })
   else if (d.delM) { S.meals = S.meals.filter((m) => m.id !== d.delM); save(); render(); }
-  else if ("wipe" in d) ask("Wirklich alle Trainings, Aktivitäten und Mahlzeiten löschen?", () => { S = { workouts: [], activities: [], meals: [], active: null, unit: S.unit, owner: S.owner, partyImg: S.partyImg }; save(); render(); });
+  // Tagesziele und Zielgewichte vom Coach bleiben erhalten; abgehakte Supplements werden mit gelöscht
+  else if ("wipe" in d) ask("Wirklich alle Trainings, Aktivitäten, Mahlzeiten und abgehakten Supplements löschen?", () => { S = { workouts: [], activities: [], meals: [], active: null, unit: S.unit, owner: S.owner, partyImg: S.partyImg, goals: S.goals, targets: S.targets }; save(); render(); });
 });
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 $("#view").addEventListener("submit", (e) => {
