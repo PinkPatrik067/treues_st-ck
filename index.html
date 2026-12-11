@@ -166,12 +166,14 @@ main{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 #loginMsg{min-height:20px}
 @media (prefers-reduced-motion:reduce){#party img{transition:none!important}}
 /* Fortschritt: Diagramme als SVG, eine Datenreihe je Diagramm in Messing, Raster und Achsen zurückhaltend */
-.prog-link{width:100%;text-align:left;color:var(--text)}
+/* Die Karte im Start-Tab sieht aus wie .card, heißt aber anders: so bleibt die erste .card im Start-Tab das jüngste Training */
+.prog-link{width:100%;text-align:left;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:16px;display:flex;flex-direction:column;gap:10px;-webkit-backdrop-filter:var(--glass);backdrop-filter:var(--glass)}
 .prog-link .go{color:var(--accent);font-weight:600;font-size:14px}
 .prog-head{display:flex;align-items:center;gap:12px}
 .prog-head .btn{padding:8px 14px;min-height:40px}
 .chart{position:relative}
 .chart svg{display:block;width:100%;height:auto;touch-action:pan-y;-webkit-user-select:none;user-select:none;overflow:visible}
+.chart svg:focus{outline:none}
 .chart svg:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:6px}
 .chart .grid{stroke:rgba(255,255,255,.12);stroke-width:1}
 .chart .ax{fill:var(--muted);font-size:10.5px;font-family:var(--body);font-variant-numeric:tabular-nums}
@@ -1039,7 +1041,7 @@ function progCard() {
     const ws = progTotals("3m").weeks.slice(-8), mx = Math.max(...ws.map((w) => w.vol)) || 1;
     spark = `<svg viewBox="0 0 86 32" width="86" height="32" aria-hidden="true" style="flex:none">${ws.map((w, i) => { const h = w.vol > 0 ? Math.max(1, w.vol / mx * 30) : 0; return h ? `<path d="${barPath(i * 11 + 1, 32 - h, 8, h)}" fill="var(--accent)" ${i === ws.length - 1 ? 'fill-opacity=".5"' : ""}/>` : ""; }).join("")}</svg>`;
   }
-  return `<button class="card prog-link" data-prog-open><span class="row" style="flex-wrap:nowrap;width:100%"><span style="display:flex;flex-direction:column;gap:4px"><h3>Fortschritt</h3><span class="small muted">${has ? "Gewicht, 1RM und Volumen je Übung, dazu deine Wochen im Vergleich." : "Sobald du trainierst, siehst du hier, wie du dich entwickelst."}</span></span>${spark}</span><span class="go">Fortschritt ansehen ›</span></button>`;
+  return `<button class="prog-link" data-prog-open><span class="row" style="flex-wrap:nowrap;width:100%"><span style="display:flex;flex-direction:column;gap:4px"><h3>Fortschritt</h3><span class="small muted">${has ? "Gewicht, 1RM und Volumen je Übung, dazu deine Wochen im Vergleich." : "Sobald du trainierst, siehst du hier, wie du dich entwickelst."}</span></span>${spark}</span><span class="go">Fortschritt ansehen ›</span></button>`;
 }
 
 function progView() {
@@ -1075,8 +1077,8 @@ function progAllView() {
     : card("Andere Aktivitäten", "Minuten pro Woche", "", S.activities.length ? `<p class="small muted">${in_} keine anderen Aktivitäten.</p>${showAll()}`
       : `<p class="small muted">Noch keine eingetragen. Tennis, Golf, Laufen und anderes trägst du im Tab Training unter „Andere Aktivität“ ein.</p><button class="btn ghost" data-prog-act>Aktivität eintragen</button>`);
   const recs = progRecords(T.from), shown = recs.slice(0, 6);
-  const recC = S.workouts.length ? `<div class="card"><div class="row"><h3>Neue Rekorde</h3><span class="small muted">${recs.length ? recCount(recs) + " in " + (recs.length === 1 ? "1 Training" : recs.length + " Trainings") : ""}</span></div>${recs.length
-    ? `<div class="plist" id="progRecAll">${shown.map((r) => `<button class="prow" data-prog-ex="${esc(r.k)}"><span>${esc(r.n)}<span class="small muted" style="display:block">${dShort(r.t)} · ${r.keys.map((k) => REC_LABEL[k]).join(", ")}</span></span><span>${progVal(r.key, r.v)}</span></button>`).join("")}</div>${recs.length > shown.length ? `<p class="small muted">${recs.length - shown.length} weitere Übungen mit Rekord findest du unter „Je Übung“.</p>` : ""}`
+  const recC = S.workouts.length ? `<div class="card"><div class="row"><h3>Neue Rekorde</h3><span class="small muted">${recs.length ? (recCount(recs) === 1 ? "1 Rekord" : recCount(recs) + " Rekorde") : ""}</span></div>${recs.length
+    ? `<div class="plist" id="progRecAll">${shown.map((r) => `<button class="prow" data-prog-ex="${esc(r.k)}"><span>${esc(r.n)}<span class="small muted" style="display:block">${dShort(r.t)} · ${r.keys.map((k) => REC_LABEL[k]).join(", ")}</span></span><span>${progVal(r.key, r.v)}</span></button>`).join("")}</div>${recs.length > shown.length ? `<p class="small muted">Ältere Rekorde findest du je Übung unter „Je Übung“.</p>` : ""}`
     : `<p class="small muted">${in_} kein neuer Rekord. Ein Rekord zählt, wenn ein Training ein früheres Bestes übertrifft.</p>`}</div>` : "";
   return `<div class="stats"><div class="stat"><b>${fmt(T.tot.n)}</b><span>Trainings</span></div><div class="stat"><b>${fmt(T.tot.vol)}</b><span>${u} bewegt</span></div><div class="stat"><b>${fmt(T.tot.min)}</b><span>Min. anderer Sport</span></div></div>
     ${volC}${nC}${aC}${recC}`;
@@ -1096,10 +1098,10 @@ function progExView() {
   const o = list.find((x) => x.k === progEx), s = progSeries(o.k), now = Date.now();
   const from = progFrom(progRange, now, s.pts.length ? s.pts[0].t : now), pts = s.pts.filter((p) => p.t >= from);
   const pick = `<div class="card"><div class="row" style="flex-wrap:nowrap"><span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span class="small muted">Übung</span><h3 id="progExName">${esc(o.n)}</h3></span><button class="btn ghost" data-prog-pick style="flex:none">Wechseln</button></div>
-    ${pts.length ? `<p class="small muted">${pts.length === 1 ? "1 Training" : pts.length + " Trainings"} in ${rangeTxt(progRange)} · zuletzt ${dShort(pts[pts.length - 1].t)}${s.weighted ? "" : ". Ohne Gewicht trainiert, darum zählen hier Wiederholungen."}</p>` : ""}
+    ${pts.length ? `<p class="small muted">${pts.length === 1 ? "1 Training" : pts.length + " Trainings"} in ${rangeTxt(progRange)} · zuletzt ${dShort(pts[pts.length - 1].t)}${s.weighted ? "" : " · ohne Gewicht trainiert, darum zählen hier Wiederholungen"}</p>` : ""}
     ${s.skipped && pts.length ? `<p class="small muted">${s.skipped === 1 ? "1 Training ohne Gewicht ist" : s.skipped + " Trainings ohne Gewicht sind"} nicht eingezeichnet.</p>` : ""}</div>`;
   if (!s.pts.length) return pick + `<div class="card"><p class="small muted">Für diese Übung gibt es nur Aufwärmsätze oder Sätze ohne Wiederholungen. Die zählen hier nicht.</p></div>`;
-  if (!pts.length) return pick + `<div class="card"><p>In ${rangeTxt(progRange)} hast du diese Übung nicht trainiert.</p><p class="small muted">Zuletzt am ${dShort(s.pts[s.pts.length - 1].t)}.</p>${showAll()}</div>`;
+  if (!pts.length) return pick + `<div class="card"><p>In ${rangeTxt(progRange)} hast du diese Übung nicht trainiert.</p><p class="small muted">Zuletzt trainiert: ${dShort(s.pts[s.pts.length - 1].t)}</p>${showAll()}</div>`;
   const M = s.weighted
     ? [["top", "Höchstes Gewicht", "schwerster Arbeitssatz je Training"], ["rm", "Geschätztes 1RM", "bester Satz nach Epley je Training"], ["vol", "Volumen", "Gewicht × Wdh. je Training, ohne Aufwärmsätze"]]
     : [["reps", "Meiste Wiederholungen", "bester Satz je Training"], ["repsTot", "Wiederholungen insgesamt", "alle Arbeitssätze je Training"]];
@@ -1108,7 +1110,7 @@ function progExView() {
   if (pts.length === 1) {
     const p = pts[0];
     body = `<div class="card"><div class="stats" style="grid-template-columns:repeat(${M.length},1fr)">${M.map(([key, t]) => `<div class="stat"><b>${key === "vol" || key === "repsTot" ? fmt(p[key]) : fmtW(p[key])}</b><span>${t} (${unitOf(key)})</span></div>`).join("")}</div>
-      <p class="small muted">Ein Training am ${dShort(p.t)}. Ab dem zweiten Training ${progRange === "alles" ? "" : "im Zeitraum "}siehst du hier einen Verlauf.</p>${s.pts.length > 1 ? showAll() : ""}</div>`;
+      <p class="small muted">Ein Training (${dShort(p.t)}). Ab dem zweiten Training ${progRange === "alles" ? "" : "im Zeitraum "}siehst du hier einen Verlauf.</p>${s.pts.length > 1 ? showAll() : ""}</div>`;
   } else {
     body = M.map(([key, title, sub]) => {
       const first = pts[0], last = pts[pts.length - 1], d = last[key] - first[key], anyRec = pts.some((p) => p.rec.includes(key));
