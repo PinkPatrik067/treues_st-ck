@@ -165,6 +165,39 @@ main{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 #login img{width:84px;height:84px;border-radius:20px}
 #loginMsg{min-height:20px}
 @media (prefers-reduced-motion:reduce){#party img{transition:none!important}}
+/* Fortschritt: Diagramme als SVG, eine Datenreihe je Diagramm in Messing, Raster und Achsen zurückhaltend */
+.prog-link{width:100%;text-align:left;color:var(--text)}
+.prog-link .go{color:var(--accent);font-weight:600;font-size:14px}
+.prog-head{display:flex;align-items:center;gap:12px}
+.prog-head .btn{padding:8px 14px;min-height:40px}
+.chart{position:relative}
+.chart svg{display:block;width:100%;height:auto;touch-action:pan-y;-webkit-user-select:none;user-select:none;overflow:visible}
+.chart svg:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:6px}
+.chart .grid{stroke:rgba(255,255,255,.12);stroke-width:1}
+.chart .ax{fill:var(--muted);font-size:10.5px;font-family:var(--body);font-variant-numeric:tabular-nums}
+.chart .ref{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:6 4}
+.chart .bar{fill:var(--accent)}
+.chart .bar.cur{fill-opacity:.5}
+.chart .bar.on{fill:#f0d99a}
+.chart .ln{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.chart .dot{fill:var(--accent);stroke:var(--solid);stroke-width:2}
+.chart .rec{fill:var(--text);stroke:var(--accent);stroke-width:2.5}
+.chart .xh{stroke:var(--muted);stroke-width:1}
+.chart .ring{fill:none;stroke:var(--text);stroke-width:2}
+.ctip{position:absolute;top:2px;z-index:2;pointer-events:none;background:var(--solid);border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:12px;line-height:1.35;color:var(--muted);white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.ctip strong{display:block;color:var(--text);font-size:14px;font-variant-numeric:tabular-nums}
+.ctip[hidden]{display:none}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);align-items:center}
+.legend svg{width:14px;height:14px;vertical-align:-2px;margin-right:4px}
+details.vals summary{font-size:13px;color:var(--accent);font-weight:600;cursor:pointer;padding:4px 0}
+details.vals ul{margin-top:6px}
+.prow{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;min-height:48px;border-radius:14px;background:var(--raised);border:1px solid var(--line);font-size:15px;color:var(--text)}
+.prow span:last-child{color:var(--muted);font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.prow[aria-pressed="true"]{border-color:var(--accent)}
+.prow[hidden]{display:none}
+.plist{display:flex;flex-direction:column;gap:6px}
+.delta{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.delta b{color:var(--text);font-weight:600}
 </style>
 </head>
 <body>
@@ -671,8 +704,11 @@ const ICON = {
 const TABS = [["start", "Start"], ["training", "Training"], ["profil", "Profil"], ["essen", "Essen"], ["ki", "KI"]];
 let tab = "training", foodDay = isoDay(new Date()), shownDay = foodDay, kiRange = "tag", actOpen = false, mealOpen = false, mealFiles = [];
 const MAX_PHOTOS = 4;
+// Unteransichten ohne eigenen Eintrag in der Tab-Leiste: dort bleibt der übergeordnete Tab markiert
+const SUBVIEW = { fortschritt: "start" };
 function drawTabs() {
-  $("#tabs").innerHTML = TABS.map(([id, label]) => `<button data-tab="${id}" ${tab === id ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[id]}</svg>${label}</button>`).join("");
+  const cur = SUBVIEW[tab] || tab;
+  $("#tabs").innerHTML = TABS.map(([id, label]) => `<button data-tab="${id}" ${cur === id ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[id]}</svg>${label}</button>`).join("");
 }
 $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; render(); $("#view").scrollTop = 0; } });
 
@@ -699,6 +735,7 @@ const VIEWS = {
     const items = S.workouts.map((w) => ({ t: w.start, w })).concat(S.activities.map((a) => ({ t: new Date(a.date + "T12:00").getTime(), a }))).sort((x, y) => y.t - x.t).slice(0, 30);
     return `<h2>Deine letzten 7 Tage</h2>
     <div class="stats"><div class="stat"><b>${ws.length}</b><span>Trainings</span></div><div class="stat"><b>${fmt(ws.reduce((a, w) => a + volume(w), 0))}</b><span>${U()} bewegt</span></div><div class="stat"><b>${fmt(as.reduce((a, x) => a + num(x.min), 0))}</b><span>Min. anderer Sport</span></div></div>
+    ${progCard()}
     <h2>Verlauf</h2>
     ${items.length ? items.map((it) => it.w ? `<div class="card"><div class="row"><h3>${esc(it.w.name)}</h3><span class="small muted">${niceDay(isoDay(it.w.start))}</span></div>
       <div class="stats"><div class="stat"><b>${fmt(volume(it.w))}</b><span>${U()} insgesamt</span></div><div class="stat"><b>${Math.round(it.w.dur / 60)}</b><span>Minuten</span></div><div class="stat"><b>${setCount(it.w)}</b><span>Arbeitssätze</span></div></div>
@@ -790,13 +827,324 @@ const VIEWS = {
       ${chatLog.length ? chatLog.map((m, i) => m.role === "proposal" ? proposalHtml(m, i) : `<p class="aitext bubble ${m.role === "user" ? "me" : ""}" ${i === chatLog.length - 1 && m.role === "assistant" ? 'id="chat-last"' : ""}>${esc(m.content)}</p>${m.role === "assistant" && m.steps && m.steps.length && !(aiBusy && i === chatLog.length - 1) ? `<p class="small muted">Nachgeschlagen: ${esc(m.steps.join(", "))}</p>` : ""}`).join("") : `<p class="small muted">Dein Coach sieht deinen ganzen Trainings- und Essensverlauf und schlägt selbst nach, was er für die Antwort braucht. Vorschläge für Tagesziele oder Zielgewichte bestätigst du selbst.</p>
       <div style="display:flex;flex-direction:column;gap:8px">${["Gib mir Feedback zu den letzten zwei Wochen.", "Wo stagniere ich gerade, und woran liegt es?", "Welche Gewichte soll ich beim nächsten A-Day nehmen?"].map((q) => `<button class="btn ghost" data-coach-q="${esc(q)}" ${aiBusy ? "disabled" : ""}>${esc(q)}</button>`).join("")}</div>`}
       <form id="chatForm" style="display:flex;gap:8px"><input id="chatIn" type="text" maxlength="400" placeholder="Frag deinen Coach" aria-label="Frage an den Coach" ${aiBusy ? "disabled" : ""}><button class="btn" ${aiBusy ? "disabled" : ""}>Senden</button></form></div>`;
-  }
+  },
+  fortschritt() { return progView(); }
 };
+
+/* ---------- Fortschritt ---------- */
+// Liest nur S.workouts und S.activities. Nichts hier ruft save() auf: Auswahl, Zeitraum und Suche liegen nur im Speicher
+// und werden weder im Gerät noch online gespeichert.
+let progMode = "gesamt", progRange = "3m", progEx = null, progPick = false, progQ = "";
+const progCharts = {}; // Daten der gerade gezeichneten Diagramme für Tooltip und Tastatur
+const PROG_RANGES = [["4w", "4 Wochen", 4], ["3m", "3 Monate", 13], ["alles", "Alles", 0]]; // Anzahl Kalenderwochen inkl. der laufenden
+const PROG_MAX_BARS = 26;
+const PROG_GAP = 28; // Tage ohne die Übung, ab denen die Linie unterbrochen wird // mehr Wochen: je Balken mehrere Wochen, Wert = Schnitt pro Woche
+const REC_LABEL = { top: "Gewicht", rm: "1RM", vol: "Volumen", reps: "Wiederholungen", repsTot: "Wdh. gesamt" };
+const fmtW = (x) => (Math.round(x * 10) / 10).toLocaleString("de-DE");
+const axTxt = (v) => v.toLocaleString("de-DE", { maximumFractionDigits: 1 });
+const dShort = (t) => new Date(t).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
+const dNum = (t) => { const d = new Date(t); return d.getDate() + "." + (d.getMonth() + 1) + "."; };
+// Woche beginnt am Montag, 0 Uhr Ortszeit. Gerechnet wird in Kalendertagen, damit die Zeitumstellung nichts verschiebt.
+const weekStart = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d.getTime(); };
+const addWeeks = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + 7 * n); return d.getTime(); };
+const actTime = (a) => new Date(a.date + "T12:00").getTime();
+const rangeTxt = (r) => r === "4w" ? "den letzten 4 Wochen" : r === "3m" ? "den letzten 3 Monaten" : "allen Daten";
+const fold = (t) => norm(t).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ß/g, "ss");
+const progMatch = (name, q) => fold(q).split(" ").filter(Boolean).every((w) => fold(name).includes(w));
+
+// Beginn des Zeitraums: 4 Wochen und 3 Monate sind ganze Kalenderwochen bis einschließlich der laufenden, "Alles" beginnt mit der Woche des ersten Eintrags
+function progFrom(range, now, first) {
+  const r = PROG_RANGES.find((x) => x[0] === range) || PROG_RANGES[1];
+  return r[2] ? addWeeks(weekStart(now), 1 - r[2]) : weekStart(Math.min(first == null || !isFinite(first) ? now : first, now));
+}
+
+// Gesamt: je Woche Trainings, Volumen (ohne Aufwärmsätze) und Minuten anderer Sport, dazu Summen, Schnitt und Balken
+function progTotals(range, now) {
+  now = now == null ? Date.now() : now;
+  const times = S.workouts.map((w) => w.start).concat(S.activities.map(actTime)).filter((t) => isFinite(t));
+  const from = progFrom(range, now, times.length ? Math.min(...times) : now);
+  const weeks = [];
+  for (let t = from, last = weekStart(now); t <= last; t = addWeeks(t, 1)) weeks.push({ start: t, end: addWeeks(t, 1), n: 0, vol: 0, min: 0, sports: {} });
+  const at = (t) => weeks.find((w) => t >= w.start && t < w.end);
+  S.workouts.forEach((w) => { const x = at(w.start); if (x) { x.n++; x.vol += volume(w); } });
+  S.activities.forEach((a) => { const x = at(actTime(a)), m = num(a.min); if (x && m > 0) { x.min += m; x.sports[a.sport] = (x.sports[a.sport] || 0) + m; } });
+  const tot = { n: 0, vol: 0, min: 0, sports: {} };
+  weeks.forEach((w) => { tot.n += w.n; tot.vol += w.vol; tot.min += w.min; Object.keys(w.sports).forEach((k) => { tot.sports[k] = (tot.sports[k] || 0) + w.sports[k]; }); });
+  // Schnitt pro Woche über die abgeschlossenen Wochen; die laufende zählt nur mit, wenn es keine andere gibt
+  const done = weeks.length > 1 ? weeks.slice(0, -1) : weeks, avg = {};
+  ["n", "vol", "min"].forEach((k) => { avg[k] = done.reduce((a, w) => a + w[k], 0) / done.length; });
+  // Mehr als 26 Wochen: je k Wochen ein Balken mit dem Schnitt pro Woche, von der laufenden Woche aus rückwärts gezählt
+  const k = Math.max(1, Math.ceil(weeks.length / PROG_MAX_BARS)), buckets = [];
+  for (let i = weeks.length; i > 0; i -= k) {
+    const ws = weeks.slice(Math.max(0, i - k), i), b = { start: ws[0].start, end: ws[ws.length - 1].end, weeks: ws.length, cur: k === 1 && i === weeks.length, sports: {} };
+    ["n", "vol", "min"].forEach((key) => { b[key] = ws.reduce((a, w) => a + w[key], 0) / ws.length; });
+    ws.forEach((w) => Object.keys(w.sports).forEach((s) => { b.sports[s] = (b.sports[s] || 0) + w.sports[s] / ws.length; }));
+    buckets.unshift(b);
+  }
+  return { from, now, weeks, buckets, k, tot, avg };
+}
+
+// Alle trainierten Übungen (Namen ohne Groß-/Kleinschreibung und doppelte Leerzeichen zusammengefasst), zuletzt trainierte zuerst
+function progExercises() {
+  const m = new Map();
+  S.workouts.slice().sort((a, b) => a.start - b.start).forEach((w) => {
+    const seen = new Set();
+    w.ex.forEach((e) => { const k = norm(e.n); if (seen.has(k)) return; seen.add(k); const o = m.get(k) || { k, n: e.n, count: 0, last: 0 }; o.count++; o.last = w.start; o.n = e.n; m.set(k, o); });
+  });
+  return [...m.values()].sort((a, b) => b.last - a.last || a.n.localeCompare(b.n, "de"));
+}
+const progDefaultEx = () => { const l = progExercises().sort((a, b) => b.count - a.count || b.last - a.last); return l.length ? l[0].k : null; };
+
+// Verlauf einer Übung, ein Punkt je Training. Gezählt werden wie bei den Rekorden im Training nur Arbeitssätze mit Wiederholungen.
+// Rekord: besser als jedes frühere Training dieser Übung (auch vor dem gewählten Zeitraum). Das erste Training ist der Ausgangswert.
+function progSeries(name) {
+  const k = norm(name), all = [];
+  S.workouts.slice().sort((a, b) => a.start - b.start).forEach((w) => {
+    const p = { t: w.start, id: w.id, top: 0, rm: 0, vol: 0, reps: 0, repsTot: 0, sets: 0, rec: [] };
+    w.ex.forEach((e) => { if (norm(e.n) !== k) return; e.sets.forEach((s) => {
+      if (s.warm) return; const x = num(s.w), r = num(s.r); if (!r) return;
+      p.sets++; if (x > p.top) p.top = x; if (x > 0 && e1rm(x, r) > p.rm) p.rm = e1rm(x, r); p.vol += x * r; if (r > p.reps) p.reps = r; p.repsTot += r;
+    }); });
+    if (p.sets) all.push(p);
+  });
+  // Mit Gewicht trainiert: Gewicht, 1RM, Volumen. Trainings ohne Gewicht fehlen dann im Diagramm. Nie mit Gewicht: Wiederholungen.
+  const weighted = all.some((p) => p.top > 0), pts = weighted ? all.filter((p) => p.top > 0) : all;
+  const keys = weighted ? ["top", "rm", "vol"] : ["reps", "repsTot"], best = {};
+  pts.forEach((p, i) => keys.forEach((key) => { if (i > 0 && p[key] > best[key] + 1e-9) p.rec.push(key); if (i === 0 || p[key] > best[key]) best[key] = p[key]; }));
+  return { weighted, keys, pts, skipped: all.length - pts.length, best };
+}
+const progVal = (key, v) => key === "reps" || key === "repsTot" ? fmt(v) + " Wdh." : key === "vol" ? fmt(v) + " " + U() : fmtW(v) + " " + U();
+
+// Rekorde aller Übungen seit "from", je Übung und Training zusammengefasst, neueste zuerst
+function progRecords(from) {
+  const out = [];
+  progExercises().forEach((o) => progSeries(o.k).pts.forEach((p) => { if (p.t >= from && p.rec.length) out.push({ k: o.k, n: o.n, t: p.t, keys: p.rec.slice(), v: p[p.rec[0]], key: p.rec[0] }); }));
+  return out.sort((a, b) => b.t - a.t || a.n.localeCompare(b.n, "de"));
+}
+const recCount = (recs) => recs.reduce((a, r) => a + r.keys.length, 0);
+
+/* Diagramme: selbst gezeichnetes SVG, Breite passend zur Karte, damit Schrift und Linien scharf bleiben */
+function niceStep(span, n, int) {
+  const raw = Math.max(span / n, int ? 1 : 1e-9), mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 2.5, 5, 10]) { const st = m * mag; if (st >= raw - 1e-12 && (!int || Number.isInteger(st))) return st; }
+  return 10 * mag;
+}
+const progW = () => { const v = $("#view"), w = v && v.clientWidth ? v.clientWidth - 66 : 324; return Math.round(Math.max(240, Math.min(446, w))); };
+const gutter = (ticks) => Math.max(...ticks.map((t) => axTxt(t).length)) * 6.2 + 8;
+const svgOpen = (id, W, H, name) => `<svg data-chart="${id}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(name)}" tabindex="0">`;
+// Balken: 4px rund an der Spitze, eckig an der Grundlinie, höchstens 24px breit, 2px Abstand
+function barPath(x, y, w, h) { const r = Math.min(4, w / 2, h); return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; }
+
+function barChart(id, bars, o) {
+  const W = progW(), H = 156, top = 12, bot = 22, n = bars.length;
+  const max = Math.max(0, ...bars.map((b) => b.v)), step = niceStep(max || 1, 3, o.int), hi = step * Math.max(1, Math.ceil(max / step - 1e-9));
+  const ticks = []; for (let v = 0; v <= hi + 1e-9; v += step) ticks.push(v);
+  const avgTxt = o.avg > 0 && n > 1 ? "Ø " + axTxt(o.int ? Math.round(o.avg * 10) / 10 : Math.round(o.avg)) : "";
+  const L = gutter(ticks), R = avgTxt ? avgTxt.length * 6.2 + 10 : 6, pw = W - L - R, ph = H - top - bot, slot = pw / n, bw = Math.min(24, Math.max(2, slot - 2));
+  const y = (v) => top + ph - v / hi * ph, every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(pw / 46))));
+  const xs = bars.map((b, i) => L + slot * (i + .5));
+  let g = ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 6}" y="${y(v) + 3.5}" text-anchor="end">${axTxt(v)}</text>`).join("");
+  g += bars.map((b, i) => { const h = b.v > 0 ? Math.max(1, b.v / hi * ph) : 0; return h ? `<path class="bar${b.cur ? " cur" : ""}" data-i="${i}" d="${barPath(xs[i] - bw / 2, top + ph - h, bw, h)}"/>` : ""; }).join("");
+  if (avgTxt) g += `<line class="ref" x1="${L}" x2="${W - R + 2}" y1="${y(o.avg)}" y2="${y(o.avg)}"/><text class="ax" x="${W - R + 6}" y="${y(o.avg) + 3.5}">${avgTxt}</text>`;
+  g += bars.map((b, i) => (n - 1 - i) % every === 0 ? `<text class="ax" x="${Math.max(14, Math.min(W - R - 4, xs[i]))}" y="${H - 6}" text-anchor="middle">${b.label}</text>` : "").join("");
+  progCharts[id] = { w: W, xs, tips: bars.map((b) => b.tip), bar: true };
+  return `<div class="chart">${svgOpen(id, W, H, o.name)}${g}</svg><div class="ctip" hidden></div></div>`;
+}
+
+function lineChart(id, pts, o) {
+  const W = progW(), H = 156, top = 14, bot = 22, R = 10, vs = pts.map((p) => p.v);
+  let lo = Math.min(...vs), hi = Math.max(...vs);
+  if (hi - lo < 1e-9) { const pad = Math.max(1, Math.abs(hi) * .1); lo -= pad; hi += pad; }
+  const step = niceStep(hi - lo, 3, o.int); lo = Math.floor(lo / step + 1e-9) * step; hi = Math.ceil(hi / step - 1e-9) * step;
+  if (lo < 0 && Math.min(...vs) >= 0) lo = 0;
+  const ticks = []; for (let v = lo; v <= hi + 1e-9 && ticks.length < 9; v += step) ticks.push(Math.round(v * 1e6) / 1e6);
+  const L = gutter(ticks), pw = W - L - R, ph = H - top - bot, span = Math.max(1, o.to - o.from);
+  const x = (t) => L + Math.max(0, Math.min(1, (t - o.from) / span)) * pw, y = (v) => top + ph - (v - lo) / (hi - lo) * ph;
+  const xs = pts.map((p) => x(p.t)), ys = pts.map((p) => y(p.v));
+  let g = ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 6}" y="${y(v) + 3.5}" text-anchor="end">${axTxt(v)}</text>`).join("");
+  // Liegen mehr als PROG_GAP Tage zwischen zwei Trainings, wird die Linie unterbrochen: eine Pause ist kein gleichmäßiger Verlauf
+  const cut = pts.map((p, i) => i > 0 && p.t - pts[i - 1].t > PROG_GAP * 864e5), alone = pts.map((p, i) => (i === 0 || cut[i]) && (i === pts.length - 1 || cut[i + 1]));
+  g += `<path class="ln" d="${xs.map((v, i) => (i && !cut[i] ? "L" : "M") + v.toFixed(1) + "," + ys[i].toFixed(1)).join("")}"/>`;
+  g += `<line class="xh" x1="0" x2="0" y1="${top}" y2="${top + ph}" style="display:none"/>`;
+  // Punkte: bis 24 Trainings alle; bei mehr nur Rekorde, einzelne Trainings zwischen Pausen und das letzte, alle etwas kleiner.
+  // Rekorde sind größer und hell gefüllt, damit sie nicht nur an der Farbe zu erkennen sind.
+  const dense = pts.length > 24;
+  g += pts.map((p, i) => p.rec ? "" : !dense || alone[i] || i === pts.length - 1 ? `<circle class="dot" cx="${xs[i]}" cy="${ys[i]}" r="${dense ? 3.5 : 4}"/>` : "").join("");
+  g += pts.map((p, i) => p.rec ? `<circle class="rec" data-rec="${i}" cx="${xs[i]}" cy="${ys[i]}" r="${dense ? 4.5 : 6}"/>` : "").join("");
+  g += `<circle class="ring" r="9" cx="0" cy="0" style="display:none"/>`;
+  g += [[o.from, "start"], [(o.from + o.to) / 2, "middle"], [o.to, "end"]].map(([t, a]) => `<text class="ax" x="${x(t)}" y="${H - 6}" text-anchor="${a}">${dShort(t)}</text>`).join("");
+  progCharts[id] = { w: W, xs, ys, tips: pts.map((p) => p.tip), gaps: cut.some(Boolean) };
+  return `<div class="chart">${svgOpen(id, W, H, o.name)}${g}</svg><div class="ctip" hidden></div></div>`;
+}
+
+const LEG_DOT = `<svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="4" fill="var(--accent)"/></svg>`;
+const LEG_REC = `<svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="var(--text)" stroke="var(--accent)" stroke-width="2.5"/></svg>`;
+const LEG_CUR = `<svg viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="2" width="8" height="12" rx="2" fill="var(--accent)" fill-opacity=".5"/></svg>`;
+const valList = (rows) => `<details class="vals"><summary>Werte als Liste</summary><ul class="plain">${rows.map(([a, b]) => `<li><span>${esc(a)}</span><span>${esc(b)}</span></li>`).join("")}</ul></details>`;
+
+// Tooltip: Tippen, Zeigen oder Pfeiltasten wählen das nächste Training bzw. die Woche. Texte nur über textContent.
+function progShow(svg, i) {
+  const c = progCharts[svg.dataset.chart]; if (!c || !c.xs.length) return;
+  i = Math.max(0, Math.min(c.xs.length - 1, i)); svg.dataset.i = i;
+  svg.querySelectorAll(".bar.on").forEach((b) => b.classList.remove("on"));
+  if (c.bar) { const b = svg.querySelector('.bar[data-i="' + i + '"]'); if (b) b.classList.add("on"); }
+  else {
+    const xh = svg.querySelector(".xh"), ring = svg.querySelector(".ring");
+    xh.setAttribute("x1", c.xs[i]); xh.setAttribute("x2", c.xs[i]); xh.style.display = "";
+    ring.setAttribute("cx", c.xs[i]); ring.setAttribute("cy", c.ys[i]); ring.style.display = "";
+  }
+  const tip = svg.parentNode.querySelector(".ctip"); tip.replaceChildren();
+  c.tips[i].filter(Boolean).forEach((t, j) => { const el = document.createElement(j ? "span" : "strong"); el.textContent = t; if (j) el.style.display = "block"; tip.appendChild(el); });
+  tip.hidden = false;
+  const k = svg.getBoundingClientRect().width / c.w, x = c.xs[i] * k, tw = tip.offsetWidth, cw = svg.parentNode.clientWidth;
+  tip.style.left = Math.max(0, Math.min(cw - tw, x > cw / 2 ? x - tw - 12 : x + 12)) + "px";
+}
+function progHide(except) {
+  document.querySelectorAll(".chart svg").forEach((svg) => {
+    if (svg === except) return;
+    delete svg.dataset.i; svg.querySelectorAll(".xh,.ring").forEach((el) => { el.style.display = "none"; });
+    svg.querySelectorAll(".bar.on").forEach((b) => b.classList.remove("on"));
+    const tip = svg.parentNode.querySelector(".ctip"); if (tip) tip.hidden = true;
+  });
+}
+function progNear(svg, ev) {
+  const c = progCharts[svg.dataset.chart]; if (!c || !c.xs.length) return 0;
+  const r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) * c.w / r.width; let best = 0;
+  c.xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(c.xs[best] - x)) best = i; });
+  return best;
+}
+const chartOf = (e) => e.target && e.target.closest ? e.target.closest(".chart svg") : null;
+$("#view").addEventListener("pointerdown", (e) => { const svg = chartOf(e); progHide(svg); if (svg) progShow(svg, progNear(svg, e)); });
+$("#view").addEventListener("pointermove", (e) => { const svg = chartOf(e); if (svg && (e.pointerType === "mouse" || e.buttons)) progShow(svg, progNear(svg, e)); });
+$("#view").addEventListener("pointerout", (e) => { const svg = chartOf(e); if (svg && e.pointerType === "mouse" && !svg.contains(e.relatedTarget)) progHide(); });
+$("#view").addEventListener("focusin", (e) => { const svg = chartOf(e); if (svg && svg.dataset.i === undefined) { progHide(svg); progShow(svg, (progCharts[svg.dataset.chart] || { xs: [] }).xs.length - 1); } });
+$("#view").addEventListener("focusout", (e) => { const svg = chartOf(e); if (svg) progHide(); });
+$("#view").addEventListener("keydown", (e) => {
+  const svg = chartOf(e); if (!svg) return; const i = Number(svg.dataset.i || 0), n = (progCharts[svg.dataset.chart] || { xs: [] }).xs.length;
+  const to = e.key === "ArrowLeft" ? i - 1 : e.key === "ArrowRight" ? i + 1 : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : null;
+  if (to !== null) { e.preventDefault(); progShow(svg, to); } else if (e.key === "Escape") progHide();
+});
+// Suche in der Übungsliste filtert ohne Neuzeichnen, damit die Tastatur offen bleibt
+$("#view").addEventListener("input", (e) => {
+  if (e.target.id !== "progQ") return; progQ = e.target.value; let shown = 0;
+  document.querySelectorAll("#progList [data-prog-ex]").forEach((b) => { const ok = progMatch(b.dataset.name, progQ); b.hidden = !ok; if (ok) shown++; });
+  $("#progNone").hidden = shown > 0;
+});
+
+/* Ansichten */
+function progCard() {
+  const has = S.workouts.length > 0;
+  let spark = "";
+  if (has) {
+    const ws = progTotals("3m").weeks.slice(-8), mx = Math.max(...ws.map((w) => w.vol)) || 1;
+    spark = `<svg viewBox="0 0 86 32" width="86" height="32" aria-hidden="true" style="flex:none">${ws.map((w, i) => { const h = w.vol > 0 ? Math.max(1, w.vol / mx * 30) : 0; return h ? `<path d="${barPath(i * 11 + 1, 32 - h, 8, h)}" fill="var(--accent)" ${i === ws.length - 1 ? 'fill-opacity=".5"' : ""}/>` : ""; }).join("")}</svg>`;
+  }
+  return `<button class="card prog-link" data-prog-open><span class="row" style="flex-wrap:nowrap;width:100%"><span style="display:flex;flex-direction:column;gap:4px"><h3>Fortschritt</h3><span class="small muted">${has ? "Gewicht, 1RM und Volumen je Übung, dazu deine Wochen im Vergleich." : "Sobald du trainierst, siehst du hier, wie du dich entwickelst."}</span></span>${spark}</span><span class="go">Fortschritt ansehen ›</span></button>`;
+}
+
+function progView() {
+  Object.keys(progCharts).forEach((k) => delete progCharts[k]);
+  const head = `<div class="prog-head"><button class="btn ghost" data-prog-back aria-label="Zurück zum Start">‹ Start</button><h2>Fortschritt</h2></div>`;
+  if (!S.workouts.length && !S.activities.length) return head + `<div class="card"><h3>Noch nichts auszuwerten</h3><p class="small muted">Nach deinem ersten Training siehst du hier, wie sich höchstes Gewicht, geschätztes 1RM und Volumen je Übung entwickeln, dazu Trainings und andere Aktivitäten pro Woche.</p><button class="btn" data-tab-go="training">Zum Training</button></div>`;
+  const segs = `<div class="seg" role="group" aria-label="Ansicht">${[["gesamt", "Gesamt"], ["uebung", "Je Übung"]].map(([id, l]) => `<button data-prog-mode="${id}" aria-pressed="${progMode === id}">${l}</button>`).join("")}</div>
+    <div class="seg" role="group" aria-label="Zeitraum">${PROG_RANGES.map(([id, l]) => `<button data-prog-range="${id}" aria-pressed="${progRange === id}">${l}</button>`).join("")}</div>`;
+  return head + segs + (progMode === "uebung" ? progExView() : progAllView());
+}
+
+const showAll = () => progRange === "alles" ? "" : `<button class="btn ghost" data-prog-range="alles">Alles zeigen</button>`;
+function progAllView() {
+  const T = progTotals(progRange), u = U(), in_ = "In " + rangeTxt(progRange);
+  const when = (b) => T.k === 1 ? (b.cur ? "Diese Woche (ab " + dShort(b.start) + ")" : "Woche ab " + dShort(b.start)) : (b.weeks === 1 ? "Woche" : b.weeks + " Wochen") + " ab " + dShort(b.start) + ", Ø pro Woche";
+  const cur = T.buckets.some((b) => b.cur) ? `<span>${LEG_CUR}Laufende Woche</span>` : "";
+  const per = T.k > 1 ? `<p class="small muted">Je Balken ${T.k} Wochen, gezeigt als Schnitt pro Woche.</p>` : "";
+  const list = (key, f) => valList(T.buckets.slice().reverse().map((b) => [when(b), f(b[key])]));
+  const vTxt = (v) => fmt(v) + " " + u, nTxt = (v) => T.k === 1 ? (v === 1 ? "1 Training" : fmt(v) + " Trainings") : axTxt(Math.round(v * 10) / 10) + " Trainings", mTxt = (v) => fmt(v) + " Min.";
+  const card = (title, sub, avg, body) => `<div class="card"><div class="row"><h3>${title}</h3><span class="small muted">${sub}</span></div>${avg ? `<p class="delta">Ø <b>${avg}</b> pro Woche</p>` : ""}${body}</div>`;
+  const noW = S.workouts.length ? `<p class="small muted">${in_} kein Training.</p>${showAll()}` : `<p class="small muted">Noch kein Training gespeichert.</p><button class="btn ghost" data-tab-go="training">Zum Training</button>`;
+  const volC = T.tot.n ? card("Volumen pro Woche", u + ", ohne Aufwärmsätze", vTxt(T.avg.vol),
+    barChart("g-vol", T.buckets.map((b) => ({ v: b.vol, cur: b.cur, label: dNum(b.start), tip: [vTxt(b.vol), when(b), b.n ? nTxt(b.n) : ""] })), { name: "Volumen pro Woche in " + u, avg: T.avg.vol }) + per + `<div class="legend">${cur}</div>` + list("vol", vTxt))
+    : card("Volumen pro Woche", u, "", noW);
+  const nC = T.tot.n ? card("Trainings pro Woche", "Krafttraining", axTxt(Math.round(T.avg.n * 10) / 10),
+    barChart("g-n", T.buckets.map((b) => ({ v: b.n, cur: b.cur, label: dNum(b.start), tip: [nTxt(b.n), when(b)] })), { name: "Trainings pro Woche", avg: T.avg.n, int: T.k === 1 }) + `<div class="legend">${cur}</div>` + list("n", nTxt))
+    : card("Trainings pro Woche", "Krafttraining", "", noW);
+  const sports = Object.entries(T.tot.sports).sort((a, b) => b[1] - a[1]);
+  const sportTxt = (b) => Object.entries(b.sports).sort((x, y) => y[1] - x[1]).map(([s, m]) => s + " " + fmt(m)).join(" · ");
+  const aC = T.tot.min ? card("Andere Aktivitäten", "Minuten pro Woche", mTxt(T.avg.min),
+    barChart("g-min", T.buckets.map((b) => ({ v: b.min, cur: b.cur, label: dNum(b.start), tip: [mTxt(b.min), when(b), sportTxt(b)] })), { name: "Andere Aktivitäten in Minuten pro Woche", avg: T.avg.min }) + `<div class="legend">${cur}</div>`
+    + `<ul class="plain">${sports.map(([s, m]) => `<li><span>${esc(s)}</span><span>${fmt(m)} Min. insgesamt</span></li>`).join("")}</ul>` + list("min", mTxt))
+    : card("Andere Aktivitäten", "Minuten pro Woche", "", S.activities.length ? `<p class="small muted">${in_} keine anderen Aktivitäten.</p>${showAll()}`
+      : `<p class="small muted">Noch keine eingetragen. Tennis, Golf, Laufen und anderes trägst du im Tab Training unter „Andere Aktivität“ ein.</p><button class="btn ghost" data-prog-act>Aktivität eintragen</button>`);
+  const recs = progRecords(T.from), shown = recs.slice(0, 6);
+  const recC = S.workouts.length ? `<div class="card"><div class="row"><h3>Neue Rekorde</h3><span class="small muted">${recs.length ? recCount(recs) + " in " + (recs.length === 1 ? "1 Training" : recs.length + " Trainings") : ""}</span></div>${recs.length
+    ? `<div class="plist" id="progRecAll">${shown.map((r) => `<button class="prow" data-prog-ex="${esc(r.k)}"><span>${esc(r.n)}<span class="small muted" style="display:block">${dShort(r.t)} · ${r.keys.map((k) => REC_LABEL[k]).join(", ")}</span></span><span>${progVal(r.key, r.v)}</span></button>`).join("")}</div>${recs.length > shown.length ? `<p class="small muted">${recs.length - shown.length} weitere Übungen mit Rekord findest du unter „Je Übung“.</p>` : ""}`
+    : `<p class="small muted">${in_} kein neuer Rekord. Ein Rekord zählt, wenn ein Training ein früheres Bestes übertrifft.</p>`}</div>` : "";
+  return `<div class="stats"><div class="stat"><b>${fmt(T.tot.n)}</b><span>Trainings</span></div><div class="stat"><b>${fmt(T.tot.vol)}</b><span>${u} bewegt</span></div><div class="stat"><b>${fmt(T.tot.min)}</b><span>Min. anderer Sport</span></div></div>
+    ${volC}${nC}${aC}${recC}`;
+}
+
+function progExView() {
+  const list = progExercises();
+  if (!list.length) return `<div class="card"><h3>Noch keine Übungen</h3><p class="small muted">Nach deinem ersten Krafttraining kannst du hier jede Übung einzeln verfolgen.</p><button class="btn" data-tab-go="training">Zum Training</button></div>`;
+  if (!progEx || !list.some((o) => o.k === progEx)) progEx = progDefaultEx();
+  if (progPick) {
+    let shown = 0;
+    const items = list.map((o) => { const ok = progMatch(o.n, progQ); if (ok) shown++; return `<button class="prow" data-prog-ex="${esc(o.k)}" data-name="${esc(o.n)}" aria-pressed="${o.k === progEx}" ${ok ? "" : "hidden"}><span>${esc(o.n)}<span class="small muted" style="display:block">${o.count === 1 ? "1 Training" : o.count + " Trainings"} · zuletzt ${dShort(o.last)}</span></span><span aria-hidden="true">›</span></button>`; }).join("");
+    return `<div class="card"><div class="row"><h3>Übung wählen</h3><button class="link" data-prog-pick>Abbrechen</button></div>
+      <input id="progQ" type="search" placeholder="Übung suchen" aria-label="Übung suchen" autocomplete="off" enterkeyhint="search" value="${esc(progQ)}">
+      <div class="plist" id="progList">${items}</div><p class="small muted" id="progNone" ${shown ? "hidden" : ""}>Keine Übung gefunden.</p></div>`;
+  }
+  const o = list.find((x) => x.k === progEx), s = progSeries(o.k), now = Date.now();
+  const from = progFrom(progRange, now, s.pts.length ? s.pts[0].t : now), pts = s.pts.filter((p) => p.t >= from);
+  const pick = `<div class="card"><div class="row" style="flex-wrap:nowrap"><span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span class="small muted">Übung</span><h3 id="progExName">${esc(o.n)}</h3></span><button class="btn ghost" data-prog-pick style="flex:none">Wechseln</button></div>
+    ${pts.length ? `<p class="small muted">${pts.length === 1 ? "1 Training" : pts.length + " Trainings"} in ${rangeTxt(progRange)} · zuletzt ${dShort(pts[pts.length - 1].t)}${s.weighted ? "" : ". Ohne Gewicht trainiert, darum zählen hier Wiederholungen."}</p>` : ""}
+    ${s.skipped && pts.length ? `<p class="small muted">${s.skipped === 1 ? "1 Training ohne Gewicht ist" : s.skipped + " Trainings ohne Gewicht sind"} nicht eingezeichnet.</p>` : ""}</div>`;
+  if (!s.pts.length) return pick + `<div class="card"><p class="small muted">Für diese Übung gibt es nur Aufwärmsätze oder Sätze ohne Wiederholungen. Die zählen hier nicht.</p></div>`;
+  if (!pts.length) return pick + `<div class="card"><p>In ${rangeTxt(progRange)} hast du diese Übung nicht trainiert.</p><p class="small muted">Zuletzt am ${dShort(s.pts[s.pts.length - 1].t)}.</p>${showAll()}</div>`;
+  const M = s.weighted
+    ? [["top", "Höchstes Gewicht", "schwerster Arbeitssatz je Training"], ["rm", "Geschätztes 1RM", "bester Satz nach Epley je Training"], ["vol", "Volumen", "Gewicht × Wdh. je Training, ohne Aufwärmsätze"]]
+    : [["reps", "Meiste Wiederholungen", "bester Satz je Training"], ["repsTot", "Wiederholungen insgesamt", "alle Arbeitssätze je Training"]];
+  const unitOf = (key) => key === "reps" || key === "repsTot" ? "Wdh." : U();
+  let body;
+  if (pts.length === 1) {
+    const p = pts[0];
+    body = `<div class="card"><div class="stats" style="grid-template-columns:repeat(${M.length},1fr)">${M.map(([key, t]) => `<div class="stat"><b>${key === "vol" || key === "repsTot" ? fmt(p[key]) : fmtW(p[key])}</b><span>${t} (${unitOf(key)})</span></div>`).join("")}</div>
+      <p class="small muted">Ein Training am ${dShort(p.t)}. Ab dem zweiten Training ${progRange === "alles" ? "" : "im Zeitraum "}siehst du hier einen Verlauf.</p>${s.pts.length > 1 ? showAll() : ""}</div>`;
+  } else {
+    body = M.map(([key, title, sub]) => {
+      const first = pts[0], last = pts[pts.length - 1], d = last[key] - first[key], anyRec = pts.some((p) => p.rec.includes(key));
+      const ptsK = pts.map((p) => ({ t: p.t, v: p[key], rec: p.rec.includes(key), tip: [progVal(key, p[key]), dShort(p.t) + " · " + (p.sets === 1 ? "1 Arbeitssatz" : p.sets + " Arbeitssätze"), p.rec.includes(key) ? "Neuer Rekord" : ""] }));
+      const dTxt = Math.abs(d) < 1e-9 ? "gleich wie am " + dShort(first.t) : (d > 0 ? "+" : "−") + progVal(key, Math.abs(d)) + " seit " + dShort(first.t);
+      return `<div class="card" data-metric="${key}"><div class="row"><h3>${title}</h3><span class="small muted">${unitOf(key)}</span></div><p class="small muted">${sub}</p>
+        <p class="delta">Zuletzt <b>${progVal(key, last[key])}</b> · ${dTxt}</p>
+        ${lineChart("e-" + key, ptsK, { name: title + " je Training", from, to: now, int: key === "reps" || key === "repsTot" })}
+        <div class="legend"><span>${LEG_DOT}Training</span>${anyRec ? `<span>${LEG_REC}Rekord</span>` : ""}${progCharts["e-" + key].gaps ? `<span>Lücke: über ${PROG_GAP / 7} Wochen Pause</span>` : ""}</div>
+        ${valList(ptsK.slice().reverse().map((p) => [dShort(p.t) + (p.rec ? " · Rekord" : ""), progVal(key, p.v)]))}</div>`;
+    }).join("");
+  }
+  const recs = pts.filter((p) => p.rec.length).reverse(), recShown = recs.slice(0, 8);
+  const recC = `<div class="card"><h3>Rekorde</h3><p class="small muted">Ein Rekord ist ein Training, das das bisher Beste übertrifft. Das erste Training einer Übung ist der Ausgangswert, Aufwärmsätze zählen nicht.</p>
+    ${recs.length ? `<ul class="plain" id="progRecs">${recShown.map((p) => `<li><span>${dShort(p.t)} · ${p.rec.map((k) => REC_LABEL[k]).join(", ")}</span><span>${progVal(p.rec[0], p[p.rec[0]])}</span></li>`).join("")}</ul>${recs.length > recShown.length ? `<p class="small muted">Dazu ${recs.length - recShown.length} ältere Trainings mit Rekord, markiert in den Listen unter den Diagrammen.</p>` : ""}` : `<p class="small muted">In ${rangeTxt(progRange)} kein neuer Rekord.</p>`}
+    <p class="small">Bestwerte insgesamt: ${s.keys.map((key) => REC_LABEL[key] + " " + progVal(key, s.best[key])).join(" · ")}</p></div>`;
+  return pick + body + recC;
+}
+
+function progClick(t, d) {
+  const keep = (f) => { const top = $("#view").scrollTop; f(); render(); $("#view").scrollTop = top; return true; };
+  if ("progOpen" in d) { tab = "fortschritt"; progPick = false; render(); $("#view").scrollTop = 0; return true; }
+  if ("progBack" in d) { tab = "start"; progPick = false; render(); $("#view").scrollTop = 0; return true; }
+  if (d.progMode) return keep(() => { progMode = d.progMode; progPick = false; });
+  if (d.progRange) return keep(() => { progRange = d.progRange; });
+  if ("progPick" in d) { progPick = !progPick; progQ = ""; render(); $("#view").scrollTop = 0; return true; }
+  if (d.progEx) { progEx = d.progEx; progPick = false; progQ = ""; progMode = "uebung"; render(); $("#view").scrollTop = 0; return true; }
+  if ("progAct" in d) { tab = "training"; actOpen = true; render(); $("#view").scrollTop = 0; return true; }
+  return false;
+}
 
 /* ---------- Klicks in den Ansichten ---------- */
 $("#view").addEventListener("click", (e) => {
   const t = e.target.closest("button"); if (!t) return; const d = t.dataset;
   if (d.tabGo) { tab = d.tabGo; render(); }
+  else if (progClick(t, d)) return;
   else if (d.start) startWorkout(d.start);
   else if ("resume" in d) openWorkout();
   else if ("actToggle" in d) { actOpen = !actOpen; render(); }
@@ -1065,7 +1413,7 @@ document.addEventListener("visibilitychange", clearNotes); addEventListener("pag
 // Zurück in der App nach Mitternacht: Ansicht mit dem neuen Datum zeichnen
 const dayBack = () => { if (document.visibilityState === "visible" && syncDay()) render(); };
 document.addEventListener("visibilitychange", dayBack); addEventListener("pageshow", dayBack); addEventListener("focus", dayBack);
-{ const h = location.hash.slice(1); if (TABS.some((x) => x[0] === h)) { tab = h; render(); } }
+{ const h = location.hash.slice(1); if (TABS.some((x) => x[0] === h) || SUBVIEW[h]) { tab = h; render(); } }
 </script>
 </body>
 </html>
