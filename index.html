@@ -414,13 +414,13 @@ function makeAi() {
       const last = messages[messages.length - 1];
       messages = messages.slice(0, -1).concat({ role: "user", content: blocks.concat({ type: "text", text: last.content }) });
     }
-    const data = await raw({ messages, tier: opts.tier || "default", max_tokens: opts.max_tokens || (opts.tier === "quick" ? 1000 : 3000) });
+    const data = await raw({ messages, tier: opts.tier || "default", max_tokens: opts.max_tokens || 3000 });
     const text = data.text || "";
     if (opts.onText) opts.onText({ text });
-    return { text, model: data.model || "" };
+    return { text };
   };
   call.raw = raw;
-  call.json = async (input, opts) => { const res = await call(input, opts), t = res.text, m = /\{[\s\S]*\}/.exec(t); if (!m) throw { code: "failed", detail: "keine Zahlen in der Antwort" }; const v = JSON.parse(m[0]); if (opts && opts.withModel) v._model = res.model; return v; };
+  call.json = async (input, opts) => { const res = await call(input, opts), t = res.text, m = /\{[\s\S]*\}/.exec(t); if (!m) throw { code: "failed", detail: "keine Zahlen in der Antwort" }; return JSON.parse(m[0]); };
   call.limits = async () => ({ images: true });
   return call;
 }
@@ -519,7 +519,7 @@ function runTool(name, a) {
   if (name === "vorschlag_tagesziele") {
     const k = Math.round(num(a.kcal)), p = Math.round(num(a.eiweiss_g));
     if (k < 1800 || k > 6000 || p < 50 || p > 300) return "Abgelehnt: Werte außerhalb des sinnvollen Bereichs (1800 bis 6000 kcal, 50 bis 300 g Eiweiß).";
-    coachProps.push({ role: "proposal", kind: "ziele", kcal: k, p, why: String(a.begruendung || "").slice(0, 300), state: "offen" });
+    coachProps.push({ role: "proposal", kind: "ziele", kcal: k, p, was: goals(), why: String(a.begruendung || "").slice(0, 300), state: "offen" }); // was: Ziele zum Zeitpunkt des Vorschlags
     return "Der Vorschlag wird dem Nutzer als Karte angezeigt. Er ist noch nicht übernommen, der Nutzer entscheidet selbst.";
   }
   if (name === "vorschlag_zielgewicht") {
@@ -573,7 +573,7 @@ function decideProposal(i, ok) {
   if (ok && p.kind === "gewicht") { S.targets = S.targets || {}; S.targets[norm(p.n)] = { n: p.n, w: p.w, r: p.r, date: isoDay(new Date()) }; save(); toast("Zielgewicht übernommen. Es steht beim nächsten Training unter der Übung."); }
   const top = $("#view").scrollTop; render(); $("#view").scrollTop = top;
 }
-const proposalHtml = (p, i) => `<div class="prbox"><strong>${p.kind === "ziele" ? "Vorschlag: neue Tagesziele" : "Vorschlag: Zielgewicht"}</strong><p>${p.kind === "ziele" ? fmt(p.kcal) + " kcal und " + p.p + " g Eiweiß pro Tag (bisher " + fmt(goals().kcal) + " kcal, " + goals().p + " g)" : esc(p.n) + ": " + String(p.w).replace(".", ",") + " " + U() + (p.r ? " × " + p.r : "")}</p><p class="small muted">${esc(p.why)}</p>${p.state === "offen" ? `<div class="grid2"><button class="btn ghost" data-prop-no="${i}">Ablehnen</button><button class="btn" data-prop-ok="${i}">Übernehmen</button></div>` : `<span class="small muted">${p.state === "ok" ? "Übernommen" : "Abgelehnt"}</span>`}</div>`;
+const proposalHtml = (p, i) => `<div class="prbox"><strong>${p.kind === "ziele" ? "Vorschlag: neue Tagesziele" : "Vorschlag: Zielgewicht"}</strong><p>${p.kind === "ziele" ? fmt(p.kcal) + " kcal und " + p.p + " g Eiweiß pro Tag (bisher " + fmt((p.was || goals()).kcal) + " kcal, " + (p.was || goals()).p + " g)" : esc(p.n) + ": " + String(p.w).replace(".", ",") + " " + U() + (p.r ? " × " + p.r : "")}</p><p class="small muted">${esc(p.why)}</p>${p.state === "offen" ? `<div class="grid2"><button class="btn ghost" data-prop-no="${i}">Ablehnen</button><button class="btn" data-prop-ok="${i}">Übernehmen</button></div>` : `<span class="small muted">${p.state === "ok" ? "Übernommen" : "Abgelehnt"}</span>`}</div>`;
 
 function bigBlob(file) {
   return new Promise((ok, no) => {
@@ -594,28 +594,6 @@ async function estimateSaved(id, btn) {
     m.kcal = Math.round(num(v.kcal)); m.p = Math.round(num(v.eiweiss_g)); m.c = Math.round(num(v.kohlenhydrate_g)); m.f = Math.round(num(v.fett_g)); m.est = true;
     save(); const top = $("#view").scrollTop; render(); $("#view").scrollTop = top; toast("Geschätzt: " + m.kcal + " kcal.");
   } catch (e) { toast(aiErr(e)); if (btn.isConnected) { btn.disabled = false; btn.textContent = "Von der KI schätzen"; } }
-}
-// Testwerkzeug: dieselbe Mahlzeit durch drei Modelle schicken und die Ergebnisse nebeneinander zeigen
-async function compareModels(btn) {
-  if (!ai) return toast("Die KI ist in dieser Version noch nicht angeschlossen.");
-  const text = $("#mText").value.trim(), out = $("#cmpOut");
-  if (!text && !mealFiles.length) return toast("Beschreibe das Essen oder wähle Fotos.");
-  btn.disabled = true; btn.textContent = "Vergleich läuft …"; out.textContent = "Alle drei Modelle rechnen gleichzeitig. Das dauert bis zu einer Minute.";
-  let images = null; try { if (mealFiles.length) images = await Promise.all(mealFiles.map(bigBlob)); } catch (e) {}
-  const tiers = [["quick", "Haiku 5.5 (schnell)"], ["default", "Sonnet 5.5"], ["best", "Opus 5.5"]];
-  const rows = await Promise.all(tiers.map(async ([tier, label]) => {
-    const t0 = Date.now(), opts = { cache: false, tier, max_tokens: 4000, withModel: true }; if (images) opts.images = images;
-    try { const v = await ai.json(mealPrompt(text, !!images), opts); return { label, v, sec: (Date.now() - t0) / 1000 }; }
-    catch (e) { return { label, err: aiErr(e), sec: (Date.now() - t0) / 1000 }; }
-  }));
-  out.textContent = "";
-  rows.forEach((r) => {
-    const p = document.createElement("p"); p.className = "small";
-    p.textContent = r.err ? r.label + ": " + r.err
-      : r.label + (r.v._model ? " [" + r.v._model + "]" : " [Modell unbekannt: Zwischenstation noch nicht aktualisiert]") + " · " + r.sec.toFixed(1) + " s\n" + Math.round(num(r.v.kcal)) + " kcal · " + Math.round(num(r.v.eiweiss_g)) + " g Eiweiß · " + Math.round(num(r.v.kohlenhydrate_g)) + " g KH · " + Math.round(num(r.v.fett_g)) + " g Fett\n" + String(r.v.beschreibung || "");
-    p.style.whiteSpace = "pre-wrap"; out.appendChild(p);
-  });
-  if (btn.isConnected) { btn.disabled = false; btn.textContent = "Modelle vergleichen (Test)"; }
 }
 async function estimateMeal(btn) {
   if (!ai) return toast("Die KI ist in dieser Version noch nicht angeschlossen.");
@@ -666,8 +644,15 @@ function markPRs(name, sets) {
 }
 const setCount = (w) => w.ex.reduce((a, e) => a + e.sets.filter((s) => !s.warm).length, 0);
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), msg.length > 80 ? 9000 : 2600); }
-function ask(text, yes) { $("#confirmText").textContent = text; $("#confirm").classList.add("on"); $("#confirmYes").onclick = () => { $("#confirm").classList.remove("on"); yes(); }; }
+function ask(text, yes, yesLabel) { $("#confirmText").textContent = text; $("#confirmYes").textContent = yesLabel || "Ja"; $("#confirm").classList.add("on"); $("#confirmYes").onclick = () => { $("#confirm").classList.remove("on"); yes(); }; }
 $("#confirmNo").onclick = () => $("#confirm").classList.remove("on");
+// Satz vom letzten Mal, der zu Satz si passt: Aufwärmsatz zu Aufwärmsatz, Arbeitssatz zu Arbeitssatz, jeweils in ihrer Reihenfolge.
+// Gibt es keinen passenden, bleibt "Vorher" leer.
+function prevFor(prev, sets, si) {
+  const warm = !!sets[si].warm; let k = 0;
+  for (let i = 0; i < si; i++) if (!!sets[i].warm === warm) k++;
+  return prev.filter((p) => !!p.warm === warm)[k];
+}
 function lastSets(name) {
   const k = norm(name);
   const list = S.workouts.slice().sort((a, b) => b.start - a.start);
@@ -684,7 +669,7 @@ const ICON = {
   ki: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16v4M17 18h4"/>'
 };
 const TABS = [["start", "Start"], ["training", "Training"], ["profil", "Profil"], ["essen", "Essen"], ["ki", "KI"]];
-let tab = "training", foodDay = isoDay(new Date()), kiRange = "tag", actOpen = false, mealOpen = false, mealFiles = [];
+let tab = "training", foodDay = isoDay(new Date()), shownDay = foodDay, kiRange = "tag", actOpen = false, mealOpen = false, mealFiles = [];
 const MAX_PHOTOS = 4;
 function drawTabs() {
   $("#tabs").innerHTML = TABS.map(([id, label]) => `<button data-tab="${id}" ${tab === id ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[id]}</svg>${label}</button>`).join("");
@@ -692,7 +677,21 @@ function drawTabs() {
 $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; render(); $("#view").scrollTop = 0; } });
 
 /* ---------- Ansichten ---------- */
-function render() { drawTabs(); $("#view").innerHTML = VIEWS[tab](); }
+// Bleibt die App über Mitternacht offen, rückt "Heute" mit: Kopfzeile und Essens-Tag springen auf das neue Datum.
+// Hat man im Essen bewusst einen anderen Tag geöffnet, bleibt dieser stehen.
+function showToday() { $("#today").textContent = new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }); }
+function syncDay() {
+  const d = isoDay(new Date()); if (d === shownDay) return false;
+  if (foodDay === shownDay) foodDay = d;
+  shownDay = d; showToday(); return true;
+}
+function render() {
+  syncDay();
+  // Ein offenes Essens-Formular behält beim Neuzeichnen seine Eingaben und die Vorschau der gewählten Fotos
+  const keep = $("#mealForm") ? ["mText", "mK", "mP", "mC", "mF"].map((id) => [id, $("#" + id).value]) : null;
+  drawTabs(); $("#view").innerHTML = VIEWS[tab]();
+  if ($("#mealForm")) { if (keep) keep.forEach(([id, v]) => { $("#" + id).value = v; }); drawMealPrev(); }
+}
 const VIEWS = {
   start() {
     const weekAgo = Date.now() - 7 * 864e5;
@@ -768,8 +767,6 @@ const VIEWS = {
       <div id="mPrev" class="prev-row"></div>
       <div class="grid4"><label for="mK">kcal<input id="mK" type="number" inputmode="decimal" min="0"></label><label for="mP">Eiweiß g<input id="mP" type="number" inputmode="decimal" min="0"></label><label for="mC">Kohlenh. g<input id="mC" type="number" inputmode="decimal" min="0"></label><label for="mF">Fett g<input id="mF" type="number" inputmode="decimal" min="0"></label></div>
       <button type="button" class="btn ghost" data-est>Nährwerte von der KI schätzen lassen</button>
-      <button type="button" class="link" data-cmp>Modelle vergleichen (Test)</button>
-      <div id="cmpOut" style="display:flex;flex-direction:column;gap:8px"></div>
       <p class="small muted">Die KI schätzt aus Foto oder Beschreibung. Das ist ein Richtwert. Genaue Werte stehen auf der Packung.</p>
       <div class="grid2"><button type="button" class="btn ghost" data-meal-toggle>Abbrechen</button><button class="btn">Speichern</button></div></form>`
       : `<button class="btn wide" data-meal-toggle>Essen eintragen</button>`}</div>
@@ -820,13 +817,13 @@ $("#view").addEventListener("click", (e) => {
     if (!w || !h || !a) return toast("Trag zuerst Gewicht, Größe und Alter ein.");
     const g = goalsFrom(w, h, a); $("#gK").value = g.kcal; $("#gP").value = g.p; toast("Berechnet. Zum Übernehmen auf Ziele speichern tippen.");
   }
-  else if ("cmp" in d) compareModels(t);
   else if (d.reM) estimateSaved(d.reM, t);
   else if ("logout" in d) ask("Abmelden? Deine Daten bleiben online gesichert.", doLogout);
   else if (d.delW) ask("Dieses Training löschen?", () => { S.workouts = S.workouts.filter((w) => w.id !== d.delW); save(); render(); })
   else if (d.delA) ask("Diese Aktivität löschen?", () => { S.activities = S.activities.filter((a) => a.id !== d.delA); save(); render(); })
   else if (d.delM) { S.meals = S.meals.filter((m) => m.id !== d.delM); save(); render(); }
-  else if ("wipe" in d) ask("Wirklich alle Trainings, Aktivitäten und Mahlzeiten löschen?", () => { S = { workouts: [], activities: [], meals: [], active: null, unit: S.unit, owner: S.owner, partyImg: S.partyImg }; save(); render(); });
+  // Tagesziele und Zielgewichte vom Coach bleiben erhalten; abgehakte Supplements werden mit gelöscht
+  else if ("wipe" in d) ask("Wirklich alle Trainings, Aktivitäten, Mahlzeiten und abgehakten Supplements löschen?", () => { S = { workouts: [], activities: [], meals: [], active: null, unit: S.unit, owner: S.owner, partyImg: S.partyImg, goals: S.goals, targets: S.targets }; save(); render(); });
 });
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 $("#view").addEventListener("submit", (e) => {
@@ -918,7 +915,7 @@ $("#view").addEventListener("change", (e) => {
   if (e.target.id === "partyFile" && e.target.files[0]) return fit(e.target.files[0], 640, .82).then((url) => { S.partyImg = url; save(); render(); toast("Abschlussbild gespeichert."); }, () => toast("Das Bild konnte nicht gelesen werden."));
   if (e.target.id !== "csv" || !e.target.files[0]) return;
   const fr = new FileReader();
-  fr.onload = () => { const n = importHevy(String(fr.result)); render(); toast(n < 0 ? "Das ist keine Hevy-Export-Datei." : n + " Trainings aus Hevy übernommen."); };
+  fr.onload = () => { const n = importHevy(String(fr.result)); render(); toast(n < 0 ? "Das ist keine Hevy-Export-Datei." : n === 1 ? "1 Training aus Hevy übernommen." : n + " Trainings aus Hevy übernommen."); };
   fr.readAsText(e.target.files[0]);
 });
 
@@ -937,7 +934,7 @@ function drawWorkout() {
     const prev = lastSets(e.n), prs = markPRs(e.n, e.sets); let n = 0;
     return `<div class="card ex"><h3>${esc(e.n)}</h3>${e.note ? `<p class="small muted">${esc(e.note)}</p>` : ""}${(S.targets || {})[norm(e.n)] ? `<p class="small" style="color:var(--accent);font-weight:600">Ziel vom Coach: ${String(S.targets[norm(e.n)].w).replace(".", ",")} ${U()}${S.targets[norm(e.n)].r ? " × " + S.targets[norm(e.n)].r : ""}</p>` : ""}<p class="small muted">${e.reps ? "Ziel: " + e.reps + " Wdh. · " : ""}${e.rest ? "Pause " + clock(e.rest) : "ohne Pausentimer"}</p>
     <div class="sets"><span class="hd">Satz</span><span class="hd">Vorher</span><span class="hd">${U()}</span><span class="hd">Wdh.</span><span class="hd"></span>
-    ${e.sets.map((s, si) => { const p = prev[si]; if (!s.warm) n++; return `<span class="no ${s.warm ? "warm" : ""}" title="${s.warm ? "Aufwärmsatz" : ""}">${s.warm ? "W" : n}</span><span class="prev">${p && (p.w || p.r) ? fmtSet(p) : "–"}</span>
+    ${e.sets.map((s, si) => { const p = prevFor(prev, e.sets, si); if (!s.warm) n++; return `<span class="no ${s.warm ? "warm" : ""}" title="${s.warm ? "Aufwärmsatz" : ""}">${s.warm ? "W" : n}</span><span class="prev">${p && (p.w || p.r) ? fmtSet(p) : "–"}</span>
       <input aria-label="Gewicht" inputmode="decimal" data-f="w" data-e="${ei}" data-s="${si}" value="${esc(s.w)}" placeholder="${p ? esc(p.w) : ""}">
       <input aria-label="Wiederholungen" inputmode="numeric" data-f="r" data-e="${ei}" data-s="${si}" value="${esc(s.r)}" placeholder="${p ? esc(p.r) : ""}">
       <button class="chk" aria-label="Satz erledigt" aria-pressed="${s.done}" data-chk data-e="${ei}" data-s="${si}">✓</button>${prs[si].length ? `<span class="pr">Neuer Rekord: ${prs[si].join(", ")}</span>` : ""}`; }).join("")}</div>
@@ -949,7 +946,7 @@ $("#wBody").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
   if (d.add) { S.active.ex[d.add].sets.push({ w: "", r: "", done: false, warm: false }); save(); drawWorkout(); }
   if ("chk" in d) {
-    const ex = S.active.ex[d.e], s = ex.sets[d.s], prev = lastSets(ex.n)[d.s];
+    const ex = S.active.ex[d.e], s = ex.sets[d.s], prev = prevFor(lastSets(ex.n), ex.sets, Number(d.s));
     s.done = !s.done;
     if (s.done && prev) { if (s.w === "") s.w = prev.w; if (s.r === "") s.r = prev.r; }
     save(); drawWorkout();
@@ -958,14 +955,20 @@ $("#wBody").addEventListener("click", (e) => {
 });
 $("#wDiscard").onclick = () => ask("Training verwerfen? Die Einträge gehen verloren.", () => { S.active = null; save(); stopRest(); $("#workout").classList.remove("on"); render(); });
 $("#wFinish").onclick = () => {
+  if (!S.active.ex.some((e) => e.sets.some((s) => s.done))) return toast("Hake zuerst mindestens einen Satz ab.");
+  ask("Training beenden?", finishWorkout, "Beenden"); // erst nach Bestätigung speichern und feiern
+};
+function finishWorkout() {
+  if (!S.active) return;
   const prs = [];
   S.active.ex.forEach((e) => markPRs(e.n, e.sets).forEach((t, i) => { if (t.length) prs.push({ n: e.n, t: t.join(", "), s: num(e.sets[i].w) > 0 ? e.sets[i].w + " " + U() + " × " + e.sets[i].r : e.sets[i].r + " Wdh." }); }));
   const ex = S.active.ex.map((e) => ({ n: e.n, sets: e.sets.filter((s) => s.done).map((s) => ({ w: s.w, r: s.r, warm: s.warm, done: true })) })).filter((e) => e.sets.length);
-  if (!ex.length) return toast("Hake zuerst mindestens einen Satz ab.");
   S.workouts.push({ id: uid(), name: S.active.name, start: S.active.start, dur: (Date.now() - S.active.start) / 1000, ex, prs });
   S.active = null; save(); stopRest(); $("#workout").classList.remove("on"); tab = "start"; const done = S.workouts[S.workouts.length - 1]; render(); celebrate(prs.length, volume(done));
-};
-function tick() { if (!S.active) return; $("#wTime").textContent = clock((Date.now() - S.active.start) / 1000); setTimeout(tick, 1000); }
+}
+// Je nur ein Zeitgeber für Trainingsuhr und Pause, auch wenn das Training mehrfach geöffnet oder die Pause neu gestartet wird
+let tickT = null, restT = null;
+function tick() { clearTimeout(tickT); if (!S.active) return; $("#wTime").textContent = clock((Date.now() - S.active.start) / 1000); tickT = setTimeout(tick, 1000); }
 
 /* ---------- Pausentimer ---------- */
 let rest = null, audio = null;
@@ -979,6 +982,7 @@ function startRest(sec, name) {
 }
 function stopRest() { if (rest && !rest.rang) pushRest(0, ""); rest = null; $("#rest").classList.remove("on", "done"); }
 function restTick() {
+  clearTimeout(restT);
   if (!rest) return;
   const left = (rest.end - Date.now()) / 1000;
   $("#restTime").textContent = clock(left);
@@ -990,7 +994,7 @@ function restTick() {
     setTimeout(() => { if (rest && rest.rang) stopRest(); }, 6000);
     return;
   }
-  setTimeout(restTick, 250);
+  restT = setTimeout(restTick, 250);
 }
 $("#rest").addEventListener("click", (e) => {
   const b = e.target.closest("[data-rest]"); if (!b || !rest) return;
@@ -1030,7 +1034,7 @@ function celebrate(prCount, vol) {
 }
 
 /* ---------- Start ---------- */
-$("#today").textContent = new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
+showToday();
 render();
 if (S.active) openWorkout();
 ai = sb ? makeAi() : null; aiReady = true;
@@ -1058,6 +1062,9 @@ function clearNotes() {
   try { if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) {}
 }
 document.addEventListener("visibilitychange", clearNotes); addEventListener("pageshow", clearNotes); clearNotes();
+// Zurück in der App nach Mitternacht: Ansicht mit dem neuen Datum zeichnen
+const dayBack = () => { if (document.visibilityState === "visible" && syncDay()) render(); };
+document.addEventListener("visibilitychange", dayBack); addEventListener("pageshow", dayBack); addEventListener("focus", dayBack);
 { const h = location.hash.slice(1); if (TABS.some((x) => x[0] === h)) { tab = h; render(); } }
 </script>
 </body>

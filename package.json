@@ -1,0 +1,14 @@
+{
+  "name": "treues-stueck",
+  "private": true,
+  "description": "Tests für die Web-App Treues Stück. Die App selbst braucht keinen Build.",
+  "scripts": {
+    "test": "node --test --test-concurrency=2"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
